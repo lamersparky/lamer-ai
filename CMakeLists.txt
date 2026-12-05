@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(lamer-ai VERSION 0.7.7 LANGUAGES CXX)
+project(lamer-ai VERSION 0.7.10 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +67,7 @@ configure_file(
 )
 
 install(TARGETS lamer-ai RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/lamer-ai")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lamer-ai.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 install(FILES resources/brain-circuit.svg

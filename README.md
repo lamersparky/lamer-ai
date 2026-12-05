@@ -1,4 +1,4 @@
-# Lamer AI 0.7.7
+# Lamer AI 0.7.10
 
 A local AI assistant for **KDE Plasma 6**, with a native panel widget, a full desktop studio, and text-processing plugins. Lamer AI runs models through your own `llama-server`; it does not bundle models or send prompts to a hosted AI service.
 
@@ -8,6 +8,9 @@ Project site: <https://lamersparky.github.io/let-there-be-source/>
 
 - **Native Plasma 6 panel widget.** Add the Lamer AI brain icon to a panel. Clicking it opens a compact chat popup anchored to the panel.
 - **One backend, one conversation.** The widget and full studio communicate with the same application process over the session D-Bus. They share the selected model, chat transcript, and conversation context; opening the widget does not start a second model server.
+- **Model selection in the widget.** Choose a GGUF model from the widget dropdown and press `LOAD` to start it. The list is shared with the desktop studio and is populated from `~/AI/models`. Use `UNLOAD` before selecting a different model; unloading is disabled during a reply or plugin task.
+- **Plugin controls in the widget.** While KJV Scanner or Will Storyteller is running, the panel displays its progress bar with `PAUSE` / `RESUME` and `CANCEL` controls. Pause takes effect after the current model response is saved. Cancel stops after the current section or story is saved, preserving completed output.
+- **Plain-text chat input.** Both the desktop prompt editor and the widget prompt field accept plain text only, with no rich-text formatting toolbar or prompt formatting controls. The widget keeps the bold `YOU` and `GEMMA` speaker labels in its read-only transcript; those are display formatting, not prompt formatting.
 - **Clear Chat in the widget.** The `CLEAR CHAT` button clears the visible transcript and resets the shared conversation context. It is unavailable while a reply, model startup, or plugin task is active.
 - **No duplicate panel/task entry for the widget service.** The background D-Bus process does not create an extra notification-area icon. The desktop studio uses a Qt tool window, while the Plasma applet is the persistent panel entry point.
 - **Local GGUF chat.** Load a model with `llama-server`, send messages, and attach small text files.
@@ -15,6 +18,7 @@ Project site: <https://lamersparky.github.io/let-there-be-source/>
 - **Will Storyteller.** Process naturally sorted `hathwisdom*.txt` source files in batches and append completed stories to an output file. Request spacing, pause/resume, and scheduled work/rest cycles are available; a scheduled rest begins after the current story is saved.
 - **KJV document splitter.** Split UTF-8 text into numbered parts without dividing words. Optional subfolder grouping is supported, and existing output files are not overwritten.
 - **Progress and system status.** The widget and desktop studio show task status and progress where available. The desktop studio also reports CPU temperature and memory telemetry when Linux exposes the relevant sensors.
+- **Separate About pages with license access.** The desktop studio and the Plasma widget each expose their own About surface. The widget's `ABOUT / LICENSE` panel displays version 0.7.10, the project site, and the complete MIT License text directly inside the widget.
 - **Reusable prompt modules.** Use the same prompt-module format in Chat, KJV Scanner, and Will Storyteller.
 
 ## Requirements
@@ -43,12 +47,12 @@ Lamer AI needs an executable `llama-server` and at least one local `.gguf` model
 
 The application searches common `llama.cpp` build locations, `/usr/local/bin`, `/usr/bin`, and the current `PATH`. To point it at a different executable, set `LAMER_AI_SERVER` to the full executable path before starting Lamer AI.
 
-GGUF files placed in `~/AI/models/` are listed automatically. You can also browse to a model file from the desktop studio. The first-time setup is easiest in the full studio: choose a model, load it, then use the Plasma widget for everyday chat.
+GGUF files placed in `~/AI/models/` are listed automatically in both the widget and the desktop studio. You can also browse to a model file from the desktop studio; once added to the shared selector, it is available from the widget.
 
 ## Install
 
 1. Extract the source ZIP to a directory in your home folder.
-2. Open a terminal in the extracted `lamer-ai-0.7.7` directory.
+2. Open a terminal in the extracted `lamer-ai-0.7.10` directory.
 3. Run the installer:
 
 ```bash
@@ -64,7 +68,7 @@ The installer performs these steps:
 2. Configures and compiles the desktop application and the QML/D-Bus bridge used by the widget.
 3. Stages the complete Plasma applet package, including its QML files, bridge libraries, and artwork.
 4. Installs the application executable to `~/.local/bin/lamer-ai`.
-5. Installs the KDE application-menu entry, brain-circuit icon, and D-Bus activation service under the active XDG data directory (normally `~/.local/share`).
+5. Installs the KDE application-menu entry, brain-circuit icon, D-Bus activation service, and MIT license under the active XDG data directory (normally `~/.local/share/licenses/lamer-ai/LICENSE`).
 6. Registers the applet with `kpackagetool6` as `com.lamersparky.lamerai` and verifies that KDE can look it up.
 7. Refreshes KDE's application cache when the relevant cache tools are available.
 8. Creates a desktop shortcut when the user's Desktop directory exists.
@@ -72,7 +76,7 @@ The installer performs these steps:
 A standalone Plasma package is also generated at:
 
 ```text
-build/LamerAI-0.7.7.plasmoid
+build/LamerAI-0.7.10.plasmoid
 ```
 
 The installer normally registers the widget automatically; you only need the standalone file when installing it manually or moving it to another compatible Plasma 6 system.
@@ -86,13 +90,16 @@ After `install.sh` completes:
 3. Choose **Add Widgets**.
 4. Search for **Lamer AI**.
 5. Drag the brain icon onto the panel, then leave edit mode.
-6. Click the brain icon to open the chat popup.
+6. Click the slightly enlarged brain icon to open the chat popup.
 
 The popup is the widget's full representation and stays anchored to the panel. The compact panel icon shows an activity indicator: idle/model state or active work.
+The chat transcript follows new replies only while it is already at the bottom. Its scroll position is preserved while the widget refreshes task and model status, so you can read older messages without the view jumping. Return to the bottom to re-enable follow mode. The panel icon keeps the normal arrow cursor when hovered.
+
+The widget's **ABOUT / LICENSE** control opens an About panel inside the applet itself. It shows the widget version and project URL, followed by the complete, independently scrollable MIT License. This is separate from the desktop studio's About page; the widget does not depend on the desktop window to display its license.
 
 ### First launch
 
-If no model has been selected yet, use **LOAD MODEL** or open the full **STUDIO**. Choose a GGUF model and load it in the desktop studio. Once the model is loaded and selected, the widget can send chat messages directly. The widget and studio continue to use the same model process and conversation history.
+Choose a GGUF model from the dropdown near the top of the widget, then press **LOAD**. The widget and desktop studio use the same selected model, model process, and conversation history. To change models, first wait until the model is idle and press **UNLOAD**, then select another model and press **LOAD**. Models stored in `~/AI/models/` appear automatically; use the desktop studio to browse for a model in another folder.
 
 ### Clear the widget chat
 
@@ -100,13 +107,27 @@ Click **CLEAR CHAT** beside the message field. This clears the displayed transcr
 
 ### Open the full studio
 
-Use **STUDIO** / **OPEN STUDIO** in the widget for model selection and the advanced Chat, KJV Scanner, Will Storyteller, and document-splitting controls. The desktop studio is a utility window; the widget remains the normal panel entry point.
+Use **OPEN STUDIO** at the bottom of the widget to open the desktop window with advanced Chat, KJV Scanner, Will Storyteller, model browsing, and document-splitting controls. Model selection and load/unload are also available directly in the widget.
+
+### Control an active plugin from the panel
+
+When KJV Scanner or Will Storyteller is running, the widget shows the active plugin name, its progress bar, and `PAUSE` / `RESUME` and `CANCEL` buttons. Pausing waits for an in-flight model response to finish and save before the workflow pauses. Cancelling is graceful: the current section or story is allowed to finish, completed output remains saved, and no new section or batch is started. The **OPEN STUDIO** shortcut remains available at the bottom while a plugin is active so you can inspect the detailed workflow there.
+
+### About, license, and model downloads
+
+The desktop studio has its own About page with the project and GGUF catalogue links. The Plasma widget has a separate **ABOUT / LICENSE** panel showing version **0.7.10**, the project site, and the complete MIT License text. The widget license is rendered inside the applet rather than relying on the desktop About page or an external popup overlay.
+
+The project site is `https://lamersparky.github.io/let-there-be-source/`; the GGUF model catalogue is `https://huggingface.co/models?library=gguf`.
+
+## Desktop view modes
+
+The desktop studio provides **Full screen**, **Medium**, and **Micro** modes from the View menu. Micro keeps the chat and core model controls while hiding the dashboard and secondary panels. Switching directly from Full screen to Micro or Medium waits for the window manager to finish restoring the normal window before applying the target size and position; a second selection should not be necessary.
 
 ## Main workflows
 
 ### Chat
 
-Chat uses the selected local model through `llama-server`. Small text attachments are supported; large source documents are better handled by KJV Scanner. The conversation context is bounded to keep requests manageable for local hardware.
+Chat uses the selected local model through `llama-server`. The desktop prompt editor is plain text and supports multiline input; the widget prompt field is plain text as well. Rich text is used only to display formatted chat transcript messages, never as prompt input. Small text attachments are supported; large source documents are better handled by KJV Scanner. The conversation context is bounded to keep requests manageable for local hardware. When supported by the installed `llama-server`, a capped prompt cache reuses the shared conversation prefix on follow-up turns.
 
 ### KJV Scanner
 
@@ -153,13 +174,14 @@ From the extracted source directory, run:
 ./uninstall.sh
 ```
 
-The uninstaller removes the Lamer AI executable, KDE launcher, icon, D-Bus activation file, desktop shortcut, and Plasma widget package. It deliberately leaves model files, prompt modules, conversations/settings, source documents, generated plugin output, and application logs untouched.
+The uninstaller removes the Lamer AI executable, KDE launcher, icon, D-Bus activation file, installed MIT license, desktop shortcut, and Plasma widget package. It deliberately leaves model files, prompt modules, conversations/settings, source documents, generated plugin output, and application logs untouched.
 
 ## Source layout
 
 ```text
-lamer-ai-0.7.7/
+lamer-ai-0.7.10/
 ├── CMakeLists.txt
+├── LICENSE
 ├── README.md
 ├── install.sh
 ├── uninstall.sh
@@ -190,11 +212,14 @@ The `build/` directory is generated by the installer and is intentionally not in
 - **The installer says `kpackagetool6` is missing:** install the KDE Frameworks 6 KPackage command-line tool from your distribution, then run `./install.sh` again.
 - **CMake cannot find Qt 6:** install the Qt 6 base and declarative development packages, and make sure Qt 6.7 or newer is available to CMake and `pkg-config`.
 - **The widget does not appear in Add Widgets:** rerun `./install.sh` and confirm that it reaches the `KPackage registration: VERIFIED` message. The package ID is `com.lamersparky.lamerai`.
-- **The widget opens but cannot load a model:** open the full studio, choose a GGUF file, and make sure `llama-server` is installed and executable. Set `LAMER_AI_SERVER` if the server is outside the standard search paths.
+- **The widget opens but cannot load a model:** select a GGUF model in the widget and press **LOAD**. Make sure `llama-server` is installed and executable. Set `LAMER_AI_SERVER` if the server is outside the standard search paths.
 - **The panel icon is not visible after an install/update:** use KDE's Add Widgets search again. If Plasma is holding an old applet instance, remove the old panel widget and add Lamer AI again.
+
+## License
+
+Lamer AI is distributed under the MIT License. See the [`LICENSE`](LICENSE) file for the complete terms. The desktop studio About page and the Plasma widget's separate **ABOUT / LICENSE** panel both identify the license; the widget panel displays the complete license text and application version.
 
 ## Notes
 
 - This is a source release; it does not include precompiled binaries, model weights, or `llama-server`.
 - The installer validates the package contents and KDE's KPackage registration, but it does not download or configure a model runtime.
-- No license file is included in this source snapshot. Add the project's intended license before publishing a public repository or redistributing the source.
