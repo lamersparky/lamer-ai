@@ -26,6 +26,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QGroupBox>
+#include <QHash>
 #include <QPixmap>
 #include <QPainter>
 #include <QPaintEvent>
@@ -60,6 +61,7 @@
 #include <QTimer>
 #include <QSettings>
 #include <QTextDocument>
+#include <QCoreApplication>
 #include <QVariant>
 #include <QWidgetAction>
 #ifdef LAMER_AI_HAVE_KGLOBALACCEL
@@ -352,32 +354,47 @@ int storyParagraphCount(const QString &text)
 
 QStringList llamaServerMemoryCacheArguments(const QString &executable)
 {
-    // llama.cpp's server flags evolve. Probe --help instead of passing newer
-    // flags blindly to older locally compiled builds.
+    // llama.cpp's server flags evolve. Probe once per executable instead of
+    // passing newer flags blindly to older locally compiled builds. Keep this
+    // probe short so a slow --help invocation cannot stall the desktop UI.
+    static QHash<QString, QStringList> cachedArguments;
+    const QFileInfo executableInfo(executable);
+    const QString canonicalPath = executableInfo.canonicalFilePath();
+    const QString key = canonicalPath.isEmpty() ? executableInfo.absoluteFilePath() : canonicalPath;
+    const auto cached = cachedArguments.constFind(key);
+    if (cached != cachedArguments.cend())
+        return cached.value();
+
     QProcess probe;
     probe.setProgram(executable);
     probe.setArguments({QStringLiteral("--help")});
     probe.setProcessChannelMode(QProcess::MergedChannels);
     probe.start();
-    if (!probe.waitForStarted(2500))
+    if (!probe.waitForStarted(1200)) {
+        cachedArguments.insert(key, QStringList{});
         return {};
-    if (!probe.waitForFinished(5000)) {
+    }
+    if (!probe.waitForFinished(1800)) {
         probe.kill();
-        probe.waitForFinished(1000);
+        probe.waitForFinished(300);
+        cachedArguments.insert(key, QStringList{});
         return {};
     }
 
     const QString help = QString::fromLocal8Bit(probe.readAll()).toLower();
     QStringList arguments;
-    if (help.contains(QStringLiteral("--no-cache-prompt")))
-        arguments << QStringLiteral("--no-cache-prompt");
+    // Reuse the common conversation prefix between turns. A modest cache cap
+    // keeps this useful without allowing prompt-cache memory to grow unchecked.
+    // With one server slot, idle-slot cache management provides no benefit.
+    if (help.contains(QStringLiteral("--cache-prompt")))
+        arguments << QStringLiteral("--cache-prompt");
     if (help.contains(QStringLiteral("--cache-ram")))
-        arguments << QStringLiteral("--cache-ram") << QStringLiteral("0");
-    if (help.contains(QStringLiteral("--no-cache-idle-slots")))
-        arguments << QStringLiteral("--no-cache-idle-slots");
+        arguments << QStringLiteral("--cache-ram") << QStringLiteral("512");
+
+    cachedArguments.insert(key, arguments);
     return arguments;
 }
-}
+} // namespace
 
 AssistantPopup::AssistantPopup(QWidget *parent)
     : QMainWindow(parent), trayIcon_(QIcon(QStringLiteral(":/icons/brain-circuit.svg")))
@@ -390,8 +407,8 @@ AssistantPopup::AssistantPopup(QWidget *parent)
     // by the app.
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, false);
-    setMinimumSize(930, 660);
-    resize(1160, 840);
+    setMinimumSize(860, 620);
+    resize(1120, 800);
     setStyleSheet(kStyle);
 
     showTaskStatusInTooltip_ = QSettings().value(
@@ -597,6 +614,10 @@ QVariantMap AssistantPopup::plasmoidSnapshot() const
 {
     const bool scannerActive = scannerRunning_;
     const bool storytellerActive = willRunning_;
+    const bool pluginActive = scannerActive || storytellerActive;
+    const bool pluginPaused = (scannerActive && scannerPaused_) || (storytellerActive && willPaused_);
+    const bool pluginStopping = (scannerActive && scannerStopRequested_) ||
+                                (storytellerActive && willStopRequested_);
     const bool chatActive = !activeChatReply_.isNull();
     const bool modelStarting = !modelReady_ && serverProcess_.state() != QProcess::NotRunning;
 
@@ -611,22 +632,47 @@ QVariantMap AssistantPopup::plasmoidSnapshot() const
     if (activity.isEmpty() && statusLabel_)
         activity = statusLabel_->text().remove(QChar(0x25cf)).trimmed();
 
-    const bool busy = scannerActive || storytellerActive || chatActive || modelStarting;
+    const bool busy = scannerActive || storytellerActive || chatActive || modelStarting || stoppingServer_;
     const bool modelExists = QFileInfo::exists(selectedModelPath());
+    QStringList modelNames;
+    QStringList modelPaths;
+    if (modelCombo_) {
+        for (int i = 0; i < modelCombo_->count(); ++i) {
+            const QString path = modelCombo_->itemData(i).toString();
+            if (path.isEmpty() || !QFileInfo::exists(path))
+                continue;
+            modelNames.append(modelCombo_->itemText(i));
+            modelPaths.append(path);
+        }
+    }
 
     return {
         {QStringLiteral("connected"), true},
         {QStringLiteral("busy"), busy},
         {QStringLiteral("modelReady"), modelReady_},
         {QStringLiteral("hasModelSelected"), modelExists},
+        {QStringLiteral("modelNames"), modelNames},
+        {QStringLiteral("modelPaths"), modelPaths},
+        {QStringLiteral("selectedModelPath"), selectedModelPath()},
         {QStringLiteral("progress"), progress},
+        {QStringLiteral("pluginActive"), pluginActive},
+        {QStringLiteral("pluginPaused"), pluginPaused},
+        {QStringLiteral("pluginStopping"), pluginStopping},
+        {QStringLiteral("pluginCanPause"), pluginActive && !pluginStopping},
+        {QStringLiteral("pluginCanCancel"), pluginActive && !pluginStopping},
         {QStringLiteral("status"), activity},
         {QStringLiteral("detail"), detail},
-        {QStringLiteral("transcript"), chatView_ ? chatView_->toPlainText() : QString()},
+        {QStringLiteral("transcriptRevision"), transcriptRevision_},
         {QStringLiteral("task"), scannerActive ? QStringLiteral("KJV Scanner")
             : (storytellerActive ? QStringLiteral("Will Storyteller")
-               : (chatActive ? QStringLiteral("Chat") : (modelStarting ? QStringLiteral("Loading model") : QStringLiteral("Idle"))))}
+               : (chatActive ? QStringLiteral("Chat") : (modelStarting ? QStringLiteral("Loading model")
+                  : (stoppingServer_ ? QStringLiteral("Unloading model") : QStringLiteral("Idle")))))}
     };
+}
+
+QString AssistantPopup::plasmoidTranscriptHtml() const
+{
+    return chatView_ ? chatView_->toHtml() : QString();
 }
 
 bool AssistantPopup::submitMessageFromPlasmoid(const QString &message)
@@ -666,6 +712,60 @@ bool AssistantPopup::loadModelFromPlasmoid()
     return serverProcess_.state() != QProcess::NotRunning || modelReady_;
 }
 
+bool AssistantPopup::unloadModelFromPlasmoid()
+{
+    if (!modelReady_ || serverProcess_.state() == QProcess::NotRunning ||
+        activeChatReply_ || scannerRunning_ || willRunning_ || stoppingServer_)
+        return false;
+
+    // The widget asks for a graceful unload only. Force unload remains an
+    // explicit desktop/tray action because it can discard in-flight work.
+    beginServerShutdown(false);
+    return true;
+}
+
+bool AssistantPopup::selectModelFromPlasmoid(const QString &path)
+{
+    if (!modelCombo_ || path.isEmpty() || modelReady_ ||
+        serverProcess_.state() != QProcess::NotRunning || activeChatReply_ ||
+        scannerRunning_ || willRunning_ || stoppingServer_)
+        return false;
+
+    // Accept only a path already present in the desktop model selector. This
+    // keeps the widget and studio on one trusted, shared model list.
+    const int index = modelCombo_->findData(path);
+    if (index < 0 || !QFileInfo(path).isFile())
+        return false;
+
+    modelCombo_->setCurrentIndex(index);
+    setStatus(QStringLiteral("Selected %1 · ready to load").arg(QFileInfo(path).fileName()),
+              QStringLiteral("idle"));
+    return true;
+}
+
+bool AssistantPopup::pauseResumePluginFromPlasmoid()
+{
+    if ((scannerRunning_ && !scannerStopRequested_) ||
+        (willRunning_ && !willStopRequested_)) {
+        togglePauseAutomations();
+        return true;
+    }
+    return false;
+}
+
+bool AssistantPopup::cancelPluginFromPlasmoid()
+{
+    if (scannerRunning_ && !scannerStopRequested_) {
+        stopKjvScan();
+        return true;
+    }
+    if (willRunning_ && !willStopRequested_) {
+        stopWillStoryRun();
+        return true;
+    }
+    return false;
+}
+
 void AssistantPopup::buildInterface()
 {
     central_ = new QWidget(this);
@@ -677,7 +777,7 @@ void AssistantPopup::buildInterface()
 
     sidebar_ = new QWidget(central_);
     sidebar_->setObjectName(QStringLiteral("sidebar"));
-    sidebar_->setFixedWidth(190);
+    sidebar_->setFixedWidth(184);
     auto *sidebarLayout = new QVBoxLayout(sidebar_);
     sidebarLayout->setContentsMargins(13, 17, 13, 15);
     sidebarLayout->setSpacing(9);
@@ -762,9 +862,11 @@ void AssistantPopup::buildInterface()
     auto *headerTitle = new QLabel(QStringLiteral("YOUR WORKSPACE"), header);
     headerTitle->setObjectName(QStringLiteral("title"));
     headerTitle->setStyleSheet(QStringLiteral("font-size:12pt;"));
+    headerTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     headerTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
-    auto *headerSubtitle = new QLabel(QStringLiteral("A thoughtful space for local models, ideas, and useful work."), header);
+    auto *headerSubtitle = new QLabel(QStringLiteral("Local models · ideas · useful work"), header);
     headerSubtitle->setObjectName(QStringLiteral("status"));
+    headerSubtitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     headerSubtitle->setAttribute(Qt::WA_TransparentForMouseEvents);
     headerText->addWidget(headerTitle);
     headerText->addWidget(headerSubtitle);
@@ -772,7 +874,8 @@ void AssistantPopup::buildInterface()
     viewButton_ = new QPushButton(QStringLiteral("View ▾"), header);
     viewButton_->setObjectName(QStringLiteral("quiet"));
     viewButton_->setToolTip(QStringLiteral("Choose Full screen, Medium, or Micro view · Ctrl+Shift+Space summons chat at the pointer"));
-    viewButton_->setMinimumWidth(82);
+    viewButton_->setMinimumWidth(92);
+    viewButton_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     auto *viewMenu = new QMenu(viewButton_);
     const QStringList viewNames{QStringLiteral("Full screen"), QStringLiteral("Medium"), QStringLiteral("Micro")};
     for (int i = 0; i < viewNames.size(); ++i) {
@@ -823,8 +926,9 @@ void AssistantPopup::buildInterface()
     activityRow->setSpacing(8);
     activityStatusLabel_ = new QLabel(QStringLiteral("●  IDLE · No automated plugin is running"), central_);
     activityStatusLabel_->setObjectName(QStringLiteral("activityStatus"));
-    activityStatusLabel_->setMinimumWidth(210);
-    activityStatusLabel_->setWordWrap(false);
+    activityStatusLabel_->setMinimumWidth(140);
+    activityStatusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    activityStatusLabel_->setWordWrap(true);
     activityStatusLabel_->setStyleSheet(QStringLiteral(
         "QLabel#activityStatus { color:#aeb9c9; font-size:8pt; font-weight:600; padding:2px 3px; }"));
     activityProgressBar_ = new QProgressBar(central_);
@@ -833,7 +937,7 @@ void AssistantPopup::buildInterface()
     activityProgressBar_->setTextVisible(true);
     activityProgressBar_->setFormat(QStringLiteral("%p%"));
     activityProgressBar_->setFixedHeight(15);
-    activityProgressBar_->setMinimumWidth(116);
+    activityProgressBar_->setMinimumWidth(96);
     activityProgressBar_->setMaximumWidth(180);
     activityProgressBar_->setVisible(false);
     activityProgressBar_->setStyleSheet(QStringLiteral(
@@ -846,7 +950,10 @@ void AssistantPopup::buildInterface()
     contentLayout->addLayout(activityRow);
 
     pageStack_ = new QStackedWidget(central_);
+    pageStack_->setMinimumSize(0, 0);
+    pageStack_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     chatPage_ = new QWidget(pageStack_);
+    chatPage_->setMinimumSize(0, 0);
     auto *chatLayout = new QVBoxLayout(chatPage_);
     chatLayout->setContentsMargins(0, 0, 0, 0);
     chatLayout->setSpacing(9);
@@ -855,6 +962,8 @@ void AssistantPopup::buildInterface()
     modelRow->setSpacing(6);
     modelCombo_ = new QComboBox(chatPage_);
     modelCombo_->setMinimumHeight(36);
+    modelCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    modelCombo_->setMinimumContentsLength(12);
     modelCombo_->setToolTip(QStringLiteral("Choose a local GGUF model"));
     auto *browseButton = new QPushButton(QStringLiteral("…"), chatPage_);
     browseButton->setFixedWidth(36);
@@ -870,13 +979,18 @@ void AssistantPopup::buildInterface()
             .arg(kThreadCount)
             .arg(QLocale().toString(kContextSize)), chatPage_);
     modelInfoLabel_->setObjectName(QStringLiteral("status"));
+    modelInfoLabel_->setWordWrap(true);
+    modelInfoLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     loadButton_ = new QPushButton(QStringLiteral("Load model"), chatPage_);
     loadButton_->setObjectName(QStringLiteral("primary"));
-    loadButton_->setMinimumWidth(112);
+    loadButton_->setMinimumWidth(104);
+    loadButton_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     connect(loadButton_, &QPushButton::clicked, this, &AssistantPopup::loadOrUnloadModel);
     forceUnloadButton_ = new QPushButton(QStringLiteral("Force unload"), chatPage_);
     forceUnloadButton_->setObjectName(QStringLiteral("danger"));
     forceUnloadButton_->setToolTip(QStringLiteral("Abort an unresponsive request, stop automated work, and terminate llama-server after a short grace period."));
+    forceUnloadButton_->setMinimumWidth(0);
+    forceUnloadButton_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     forceUnloadButton_->setEnabled(false);
     connect(forceUnloadButton_, &QPushButton::clicked, this, &AssistantPopup::forceUnloadModel);
     controlRow->addWidget(modelInfoLabel_, 1);
@@ -886,12 +1000,15 @@ void AssistantPopup::buildInterface()
 
     statusLabel_ = new QLabel(QStringLiteral("●  Model unloaded"), chatPage_);
     statusLabel_->setObjectName(QStringLiteral("status"));
+    statusLabel_->setWordWrap(true);
+    statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     chatLayout->addWidget(statusLabel_);
 
     chatView_ = new QTextBrowser(chatPage_);
     chatView_->setOpenExternalLinks(false);
     chatView_->setReadOnly(true);
-    chatView_->setMinimumHeight(280);
+    chatView_->setMinimumHeight(220);
+    chatView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     chatView_->document()->setMaximumBlockCount(1200);
     chatLayout->addWidget(chatView_, 1);
 
@@ -899,15 +1016,16 @@ void AssistantPopup::buildInterface()
     chatPromptLabel_ = new QLabel(QStringLiteral("Prompt input"), chatPage_);
     chatPromptLabel_->setObjectName(QStringLiteral("status"));
     chatPromptModules_ = new QComboBox(chatPage_);
-    chatPromptModules_->setMinimumWidth(190);
+    chatPromptModules_->setMinimumWidth(160);
     chatPromptModules_->setToolTip(QStringLiteral("Load a reusable prompt from ~/.local/share/lamer-ai/prompts/"));
     chatPromptRow->addWidget(chatPromptLabel_, 1);
     chatPromptRow->addWidget(chatPromptModules_);
     chatLayout->addLayout(chatPromptRow);
     promptEdit_ = new QPlainTextEdit(chatPage_);
     promptEdit_->setPlaceholderText(QStringLiteral("Ask Gemma something…  (Ctrl+Enter to send)"));
-    promptEdit_->setMaximumBlockCount(0); // Keep complete multi-line prompt modules intact.
-    promptEdit_->setFixedHeight(78);
+    promptEdit_->setFixedHeight(82);
+    promptEdit_->setTabChangesFocus(false);
+    promptEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     chatLayout->addWidget(promptEdit_);
     populatePromptModuleSelector(chatPromptModules_, promptEdit_);
     auto *promptShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), promptEdit_);
@@ -939,6 +1057,7 @@ void AssistantPopup::buildInterface()
     connect(attachFileButton_, &QPushButton::clicked, this, &AssistantPopup::chooseChatTextFile);
     attachedFileLabel_ = new QLabel(QStringLiteral("No file attached"), chatPage_);
     attachedFileLabel_->setObjectName(QStringLiteral("status"));
+    attachedFileLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     attachedFileLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     removeAttachmentButton_ = new QPushButton(QStringLiteral("Remove"), chatPage_);
     removeAttachmentButton_->setObjectName(QStringLiteral("quiet"));
@@ -963,6 +1082,7 @@ void AssistantPopup::buildInterface()
     chatLayout->addLayout(bottomRow);
 
     aboutPage_ = new QWidget(pageStack_);
+    aboutPage_->setMinimumSize(0, 0);
     auto *aboutLayout = new QVBoxLayout(aboutPage_);
     aboutLayout->setContentsMargins(0, 0, 0, 0);
     aboutLayout->setSpacing(8);
@@ -970,7 +1090,7 @@ void AssistantPopup::buildInterface()
     aboutView_->setOpenExternalLinks(true);
     aboutView_->setReadOnly(true);
     aboutView_->setFrameShape(QFrame::NoFrame);
-    aboutView_->setHtml(QStringLiteral(R"HTML(
+    const QString aboutHtml = QStringLiteral(R"HTML(
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
 body { color:#e7edf4; font-family:"Noto Sans","Sans Serif"; font-size:10pt; line-height:1.55; }
@@ -981,17 +1101,29 @@ li { margin:4px 0; }
 a { color:#78c7ca; text-decoration:none; }
 a:hover { color:#b4eeee; text-decoration:underline; }
 .small { color:#91a5b8; font-size:8.5pt; }
+.license { background:#101c29; border:1px solid #2d4256; border-radius:9px; padding:10px 12px; }
 </style></head><body>
 <h1>About Lamer AI</h1>
-<p class="small">A Domain of Lamer project · A local-first creative and productivity workspace.</p>
+<p class="small">Version %1 · A Domain of Lamer project · A local-first creative and productivity workspace.</p>
 <h2>THE IDEA</h2>
 <p>Lamer AI brings local language models and focused text-processing workflows into one thoughtful desktop space. Your model runs through your own llama-server installation, with tools designed to help you explore, transform, and create.</p>
 <h2>BUILT WITH CURIOSITY</h2>
 <p>Lamer is an electrical technology graduate, Linux enthusiast, and hobbyist programmer. The project grows from a love of engineering, practical tools, local AI, and learning by building.</p>
 <h2>OUR WORK TOGETHER</h2>
 <p>Buddy, the First Apostle, is an AI assistant created by OpenAI. Buddy collaborates with Lamer on software design, programming, research, troubleshooting, documentation, and creative experiments.</p>
-<h2>OPEN SOURCE & INSPIRATION</h2>
-<p>Software should be understandable, shareable, and open to improvement. Read the project’s guiding source note: <a href="https://lamersparky.github.io/let-there-be-source/">Let There Be Source</a>.</p>
+<h2>OPEN SOURCE &amp; INSPIRATION</h2>
+<p>Software should be understandable, shareable, and open to improvement. Project website: <a href="https://lamersparky.github.io/let-there-be-source/">https://lamersparky.github.io/let-there-be-source/</a>.</p>
+<h2>FIND MORE GGUF MODELS</h2>
+<p>Explore and download compatible GGUF models: <a href="https://huggingface.co/models?library=gguf">https://huggingface.co/models?library=gguf</a>. Check each model’s license, quantization, memory requirements, and chat-template notes before downloading.</p>
+<h2>LICENSE · MIT</h2>
+<p>Lamer AI is released under the MIT License. The complete license is included in the source package as <b>LICENSE</b>.</p>
+<div class="license">
+<b>MIT License</b><br><br>
+Copyright (c) 2026 Steven Christopher Lamer<br><br>
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:<br><br>
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.<br><br>
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+</div>
 <h2>WITH THANKS</h2>
 <ul>
 <li><b>OpenAI</b> — for the AI technology that powers Buddy.</li>
@@ -1003,12 +1135,14 @@ a:hover { color:#b4eeee; text-decoration:underline; }
 <p class="small">DISCLAIMER · Lamer AI is provided as-is. Use it at your own risk. The developer is not responsible for damages, data loss, or other consequences caused by its use.</p>
 <p class="small">Lamer AI · Domain of Lamer</p>
 </body></html>
-)HTML"));
+)HTML").arg(QCoreApplication::applicationVersion().toHtmlEscaped());
+    aboutView_->setHtml(aboutHtml);
     aboutLayout->addWidget(aboutView_, 1);
 
     // Plugin workspace. The selector switches between independently
     // configured workflows while both share the same local model server.
     pluginPage_ = new QWidget(pageStack_);
+    pluginPage_->setMinimumSize(0, 0);
     auto *pluginLayout = new QVBoxLayout(pluginPage_);
     pluginLayout->setContentsMargins(0, 0, 0, 0);
     pluginLayout->setSpacing(8);
@@ -1347,7 +1481,9 @@ a:hover { color:#b4eeee; text-decoration:underline; }
     workflowScroll->setFrameShape(QFrame::NoFrame);
     workflowScroll->setWidgetResizable(true);
     workflowScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    pluginWorkflowStack_->setMinimumHeight(650);
+    pluginWorkflowStack_->setMinimumSize(0, 0);
+    pluginWorkflowStack_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    workflowScroll->setMinimumSize(0, 0);
     workflowScroll->setWidget(pluginWorkflowStack_);
     pluginLayout->addWidget(workflowScroll, 1);
     pageStack_->addWidget(chatPage_);
@@ -2307,7 +2443,9 @@ void AssistantPopup::stopKjvScan()
 
     scannerStopRequested_ = true;
     scanStopButton_->setEnabled(false);
+    scanPauseButton_->setEnabled(false);
     scannerProgressLabel_->setText(QStringLiteral("Stop requested · waiting for the current model response to finish…"));
+    updateActivityIndicator();
     if (!scannerRequestInFlight_) {
         scannerDelayTimer_.stop();
         finishKjvScan(QStringLiteral("Stopped by user · completed sections are saved."), false);
@@ -2674,6 +2812,7 @@ void AssistantPopup::stopWillStoryRun()
 
     willStopRequested_ = true;
     willStopButton_->setEnabled(false);
+    willPauseButton_->setEnabled(false);
     willProgressLabel_->setText(QStringLiteral("Stop requested · the current story will be saved before stopping."));
     updateActivityIndicator();
     if (!willRequestInFlight_) {
@@ -3180,15 +3319,27 @@ void AssistantPopup::appendMessage(const QString &speaker, const QString &text, 
     const QString bubbleColor = userMessage ? QStringLiteral("#203e50") : QStringLiteral("#192b3a");
     const QString html = QStringLiteral(
         "<div style='margin:9px 2px 12px 2px;'>"
-        "<div style='color:%1;font-size:8pt;font-weight:700;letter-spacing:1px;margin-bottom:4px;'>%2</div>"
+        "<div style='color:%1;font-size:8pt;font-weight:700;letter-spacing:1px;margin-bottom:4px;'><b>%2</b></div>"
         "<div style='background:%3;border:1px solid #35495d;border-radius:11px;padding:10px 12px;color:#e7eef8;line-height:1.45;'>%4</div>"
         "</div>").arg(nameColor, speaker.toHtmlEscaped(), bubbleColor, htmlText(text));
-    QTextCursor cursor = chatView_->textCursor();
+    QScrollBar *scrollBar = chatView_->verticalScrollBar();
+    const int previousScrollValue = scrollBar->value();
+    const bool wasFollowingOutput = previousScrollValue >= scrollBar->maximum() - 3;
+
+    QTextCursor cursor(chatView_->document());
     cursor.movePosition(QTextCursor::End);
     cursor.insertHtml(html);
     cursor.insertBlock();
-    chatView_->setTextCursor(cursor);
-    chatView_->verticalScrollBar()->setValue(chatView_->verticalScrollBar()->maximum());
+
+    QPointer<QTextBrowser> transcript = chatView_;
+    QTimer::singleShot(0, chatView_, [transcript, previousScrollValue, wasFollowingOutput] {
+        if (!transcript)
+            return;
+        QScrollBar *bar = transcript->verticalScrollBar();
+        bar->setValue(wasFollowingOutput ? bar->maximum()
+                                         : qMin(previousScrollValue, bar->maximum()));
+    });
+    ++transcriptRevision_;
 }
 
 void AssistantPopup::setTaskStatusTooltipEnabled(bool enabled)
@@ -3283,14 +3434,20 @@ void AssistantPopup::positionPopup()
     }
 
     const QRect available = screen->availableGeometry();
+    const QSize maximumPopupSize(qMax(320, available.width() - 8),
+                                 qMax(400, available.height() - 8));
+    if (width() > maximumPopupSize.width() || height() > maximumPopupSize.height())
+        resize(size().boundedTo(maximumPopupSize));
     int x = anchor.x() + 18;
     int y = anchor.y() + 18;
     if (x + width() > available.right() - 4)
         x = anchor.x() - width() - 18;
     if (y + height() > available.bottom() - 4)
         y = anchor.y() - height() - 18;
-    x = qBound(available.left() + 4, x, available.right() - width() - 4);
-    y = qBound(available.top() + 4, y, available.bottom() - height() - 4);
+    const int maxX = qMax(available.left() + 4, available.right() - width() - 4);
+    const int maxY = qMax(available.top() + 4, available.bottom() - height() - 4);
+    x = qBound(available.left() + 4, x, maxX);
+    y = qBound(available.top() + 4, y, maxY);
     move(x, y);
 }
 
@@ -3322,8 +3479,17 @@ void AssistantPopup::showChatAtCursor()
 
 void AssistantPopup::applyViewMode(int mode, bool shouldActivateWindow)
 {
+    const bool wasFullScreen = isFullScreen() || windowState().testFlag(Qt::WindowFullScreen);
+    const quint64 transitionSerial = ++viewModeChangeSerial_;
     viewMode_ = qBound(0, mode, 2);
     const bool micro = viewMode_ == 2;
+    QScreen *targetScreen = QGuiApplication::screenAt(QCursor::pos());
+    if (!targetScreen)
+        targetScreen = QGuiApplication::primaryScreen();
+    const QSize available = targetScreen
+        ? targetScreen->availableGeometry().size()
+        : QSize(1280, 800);
+    const bool compactScreen = available.height() < 850;
 
     // Micro mode keeps the actual chat and model controls, but removes the
     // dashboard and secondary controls so the popup remains useful at a glance.
@@ -3340,12 +3506,26 @@ void AssistantPopup::applyViewMode(int mode, bool shouldActivateWindow)
     if (pluginsButton_) pluginsButton_->setVisible(!micro);
     if (aboutButton_) aboutButton_->setVisible(!micro);
     if (chatButton_) chatButton_->setVisible(!micro);
-    if (chatView_) chatView_->setMinimumHeight(micro ? 110 : 280);
-    if (promptEdit_) promptEdit_->setFixedHeight(micro ? 66 : 78);
+    if (heroBanner_) {
+        const int bannerMinimum = micro ? 0 : (compactScreen ? 80 : (viewMode_ == 1 ? 96 : 126));
+        const int bannerMaximum = micro ? 0 : (compactScreen ? 90 : (viewMode_ == 1 ? 108 : 142));
+        heroBanner_->setMinimumHeight(bannerMinimum);
+        heroBanner_->setMaximumHeight(bannerMaximum);
+    }
+    if (chatView_) {
+        const int transcriptMinimum = micro ? 110 : (compactScreen ? 110 : (viewMode_ == 1 ? 145 : 220));
+        chatView_->setMinimumHeight(transcriptMinimum);
+        chatView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    }
+    if (promptEdit_)
+        promptEdit_->setFixedHeight(micro ? 66 : ((compactScreen || viewMode_ == 1) ? 72 : 82));
+    if (activityStatusLabel_) activityStatusLabel_->setWordWrap(micro);
 
     if (viewButton_ && viewButton_->menu()) {
-        for (QAction *action : viewButton_->menu()->actions())
-            action->setChecked(action->data().toInt() == viewMode_);
+        for (QAction *action : viewButton_->menu()->actions()) {
+            if (action->data().isValid())
+                action->setChecked(action->data().toInt() == viewMode_);
+        }
         viewButton_->setText(viewMode_ == 0 ? QStringLiteral("Full ▾")
                              : (micro ? QStringLiteral("Micro ▾") : QStringLiteral("View ▾")));
     }
@@ -3354,22 +3534,39 @@ void AssistantPopup::applyViewMode(int mode, bool shouldActivateWindow)
         showChatPage();
     updateActivityIndicator();
 
+    const QSize usable(qMax(320, available.width() - 32),
+                       qMax(400, available.height() - 32));
+
     QSize targetSize;
+    QSize minimumSize;
     if (viewMode_ == 2) {
-        setMinimumSize(360, 420);
-        setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        targetSize = QSize(410, 500);
+        targetSize = QSize(qMin(480, usable.width()), qMin(560, usable.height()));
+        minimumSize = QSize(qMin(420, targetSize.width()), qMin(500, targetSize.height()));
+        if (activityStatusLabel_)
+            activityStatusLabel_->setMinimumWidth(96);
+        if (activityProgressBar_)
+            activityProgressBar_->setMinimumWidth(82);
+        if (modelCombo_)
+            modelCombo_->setMinimumContentsLength(9);
         QSettings().setValue(QStringLiteral("ui/viewMode"), QStringLiteral("micro"));
-    } else if (viewMode_ == 1) {
-        setMinimumSize(930, 660);
-        setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        targetSize = QSize(1160, 840);
-        QSettings().setValue(QStringLiteral("ui/viewMode"), QStringLiteral("medium"));
     } else {
-        setMinimumSize(930, 660);
-        setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        QSettings().setValue(QStringLiteral("ui/viewMode"), QStringLiteral("fullscreen"));
+        targetSize = QSize(qMin(1120, usable.width()), qMin(800, usable.height()));
+        minimumSize = QSize(qMin(900, targetSize.width()), qMin(viewMode_ == 0 ? 640 : 740, targetSize.height()));
+        if (activityStatusLabel_)
+            activityStatusLabel_->setMinimumWidth(140);
+        if (activityProgressBar_)
+            activityProgressBar_->setMinimumWidth(96);
+        if (modelCombo_)
+            modelCombo_->setMinimumContentsLength(12);
+        QSettings().setValue(QStringLiteral("ui/viewMode"),
+                             viewMode_ == 0 ? QStringLiteral("fullscreen")
+                                           : QStringLiteral("medium"));
     }
+    setMinimumSize(minimumSize);
+    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+
+    if (central_ && central_->layout())
+        central_->layout()->activate();
 
     hasInitialPosition_ = false;
     if (!shouldActivateWindow) {
@@ -3380,9 +3577,17 @@ void AssistantPopup::applyViewMode(int mode, bool shouldActivateWindow)
 
     if (viewMode_ == 0) {
         showFullScreen();
+    } else if (wasFullScreen) {
+        // Leave fullscreen first, then wait for KWin/Wayland to report the
+        // restored normal state before applying the compact/medium geometry.
+        // Two zero-delay callbacks were still racing the compositor, which
+        // meant a second view-mode selection was sometimes needed.
+        showNormal();
+        QTimer::singleShot(100, this, [this, transitionSerial, targetSize] {
+            finishViewModeTransition(transitionSerial, targetSize, 0);
+        });
+        return;
     } else {
-        // Restore from fullscreen first, then apply the target size. Applying
-        // resize while fullscreen can otherwise be ignored by some WMs.
         showNormal();
         resize(targetSize);
         positionPopup();
@@ -3391,6 +3596,38 @@ void AssistantPopup::applyViewMode(int mode, bool shouldActivateWindow)
     raise();
     activateWindow();
     if (pageStack_ && pageStack_->currentWidget() == chatPage_ && modelReady_)
+        promptEdit_->setFocus();
+}
+
+void AssistantPopup::finishViewModeTransition(quint64 transitionSerial,
+                                               const QSize &targetSize,
+                                               int retry)
+{
+    if (transitionSerial != viewModeChangeSerial_ || viewMode_ == 0)
+        return;
+
+    const bool stillFullScreen = isFullScreen() || windowState().testFlag(Qt::WindowFullScreen);
+    if (stillFullScreen && retry < 20) {
+        // Poll the actual QWidget/window state instead of assuming one event
+        // loop is enough. On Wayland the compositor can take several frames
+        // to replace the fullscreen surface with the normal window surface.
+        QTimer::singleShot(50, this, [this, transitionSerial, targetSize, retry] {
+            finishViewModeTransition(transitionSerial, targetSize, retry + 1);
+        });
+        return;
+    }
+
+    if (stillFullScreen)
+        setWindowState(Qt::WindowNoState);
+
+    if (central_ && central_->layout())
+        central_->layout()->activate();
+    resize(targetSize);
+    positionPopup();
+    show();
+    raise();
+    activateWindow();
+    if (pageStack_ && pageStack_->currentWidget() == chatPage_ && modelReady_ && promptEdit_)
         promptEdit_->setFocus();
 }
 

@@ -12,8 +12,10 @@
 #include <QProcess>
 #include <QSystemTrayIcon>
 #include <QStackedWidget>
+#include <QSize>
 #include <QTimer>
 #include <QVariantMap>
+#include <QStringList>
 #include <QVector>
 
 #include <functional>
@@ -42,9 +44,14 @@ public:
     void showTrayIcon();
     void showWindow();
     QVariantMap plasmoidSnapshot() const;
+    QString plasmoidTranscriptHtml() const;
     bool submitMessageFromPlasmoid(const QString &message);
     bool clearConversationFromPlasmoid();
     bool loadModelFromPlasmoid();
+    bool unloadModelFromPlasmoid();
+    bool selectModelFromPlasmoid(const QString &path);
+    bool pauseResumePluginFromPlasmoid();
+    bool cancelPluginFromPlasmoid();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -100,6 +107,7 @@ private:
     void showPopup(bool atCursor = false);
     void showChatAtCursor();
     void applyViewMode(int mode, bool shouldActivateWindow = true);
+    void finishViewModeTransition(quint64 transitionSerial, const QSize &targetSize, int retry);
     void showChatPage();
     void toggleAboutPage();
     void togglePluginsPage();
@@ -218,6 +226,7 @@ private:
     QString attachedFileName_;
     QString attachedFileContents_;
     int serverPort_ = 0;
+    int transcriptRevision_ = 0;
     bool modelReady_ = false;
     bool stoppingServer_ = false;
     bool waitingForHealth_ = false;
@@ -226,6 +235,7 @@ private:
     QVector<QJsonObject> conversation_;
     bool hasInitialPosition_ = false;
     int viewMode_ = 1; // 0 = full screen, 1 = medium, 2 = micro
+    quint64 viewModeChangeSerial_ = 0;
 
     KjvScannerPlugin kjvScanner_;
     QFile scannerOutputFile_;

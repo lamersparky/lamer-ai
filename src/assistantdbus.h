@@ -15,8 +15,13 @@ public:
 
 public slots:
     QVariantMap GetSnapshot() const;
+    QString GetTranscriptHtml() const;
     bool SendMessage(const QString &message);
     bool ClearConversation();
     bool LoadModel();
+    bool UnloadModel();
+    bool SelectModel(const QString &path);
+    bool PauseResumePlugin();
+    bool CancelPlugin();
     void ShowWindow();
 };
