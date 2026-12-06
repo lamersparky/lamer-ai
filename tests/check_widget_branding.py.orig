@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Regression checks for the LAMER-AI Plasma widget banner branding."""
+from pathlib import Path
+
+qml = (Path(__file__).resolve().parents[1] / "src/plasmoid/main.qml").read_text(encoding="utf-8")
+checks = {
+    "Plasma applet title uses the LAMER-AI brand": 'Plasmoid.title: "LAMER-AI"' in qml,
+    "widget tooltip uses the LAMER-AI brand": 'toolTipMainText: "LAMER-AI"' in qml,
+    "banner displays LAMER-AI above the existing tagline":
+        'text: "LAMER-AI"' in qml and 'text: "A little space to think bigger"' in qml,
+}
+for label, passed in checks.items():
+    if not passed:
+        raise SystemExit(f"FAIL {label}")
+    print(f"PASS {label}")
+print("All widget branding regression checks passed.")
