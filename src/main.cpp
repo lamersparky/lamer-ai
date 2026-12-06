@@ -26,6 +26,9 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("Domain of Lamer"));
     QGuiApplication::setDesktopFileName(QStringLiteral("lamer-ai"));
 
+    // Avoid platform-native dialog helpers: affected KDE/Plasma integrations can
+    // crash while closing dialogs. All application dialogs use Qt Widgets UI.
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/brain-circuit.svg")));

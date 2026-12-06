@@ -30,7 +30,20 @@ LamerBridge::LamerBridge(QObject *parent)
         if (!newOwner.isEmpty())
             refresh();
     });
+    QDBusConnection::sessionBus().connect(
+        QString::fromLatin1(kService), QString::fromLatin1(kPath), QString::fromLatin1(kInterface),
+        QStringLiteral("ContextCountReady"), this,
+        SLOT(handleContextCountReady(int,int,int,bool)));
+    QDBusConnection::sessionBus().connect(
+        QString::fromLatin1(kService), QString::fromLatin1(kPath), QString::fromLatin1(kInterface),
+        QStringLiteral("TranscriptUpdated"), this, SLOT(handleTranscriptUpdated(int)));
+    QDBusConnection::sessionBus().connect(
+        QString::fromLatin1(kService), QString::fromLatin1(kPath), QString::fromLatin1(kInterface),
+        QStringLiteral("UnreadMessageChanged"), this, SLOT(handleUnreadMessageChanged(bool)));
 
+    // Read a persisted unread state even when the service was already running
+    // before Plasma loaded this applet instance.
+    refresh();
 }
 
 void LamerBridge::setConnected(bool connected)
@@ -39,6 +52,14 @@ void LamerBridge::setConnected(bool connected)
         return;
     connected_ = connected;
     emit connectedChanged();
+}
+
+void LamerBridge::setUnreadMessage(bool unread)
+{
+    if (unreadMessage_ == unread)
+        return;
+    unreadMessage_ = unread;
+    emit unreadMessageChanged();
 }
 
 void LamerBridge::setErrorMessage(const QString &message)
@@ -78,8 +99,11 @@ void LamerBridge::refresh()
 
         setConnected(true);
         const QVariantMap snapshot = reply.value();
+        setUnreadMessage(snapshot.value(QStringLiteral("unreadMessage")).toBool());
         busy_ = snapshot.value(QStringLiteral("busy")).toBool();
         modelReady_ = snapshot.value(QStringLiteral("modelReady")).toBool();
+        contextSize_ = snapshot.value(QStringLiteral("contextSize"), 140282).toInt();
+        speechEnabled_ = snapshot.value(QStringLiteral("speechEnabled"), false).toBool();
         pluginActive_ = snapshot.value(QStringLiteral("pluginActive")).toBool();
         pluginPaused_ = snapshot.value(QStringLiteral("pluginPaused")).toBool();
         pluginStopping_ = snapshot.value(QStringLiteral("pluginStopping")).toBool();
@@ -96,6 +120,8 @@ void LamerBridge::refresh()
             modelPaths_ = nextModelPaths;
             emit modelListChanged();
         }
+        const QStringList nextEnabledTools = snapshot.value(QStringLiteral("enabledTools")).toStringList();
+        enabledTools_ = nextEnabledTools;
         const QString nextSelectedModelPath = snapshot.value(QStringLiteral("selectedModelPath")).toString();
         if (selectedModelPath_ != nextSelectedModelPath) {
             selectedModelPath_ = nextSelectedModelPath;
@@ -157,16 +183,136 @@ void LamerBridge::sendMessage(const QString &message)
     QDBusMessage call = methodCall(QStringLiteral("SendMessage"));
     call << cleaned;
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, cleaned] {
         QDBusPendingReply<bool> reply = *watcher;
         watcher->deleteLater();
         if (reply.isError() || !reply.value())
             setErrorMessage(reply.isError() ? reply.error().message()
                                             : QStringLiteral("The message could not be submitted."));
+        else {
+            setErrorMessage(QString());
+            emit messageAccepted(cleaned);
+        }
+        refresh();
+    });
+}
+
+void LamerBridge::requestContextCount(const QString &draft, int requestId, const QString &clientId)
+{
+    if (!connected_)
+        return;
+    latestContextRequestId_ = requestId;
+    QDBusMessage call = methodCall(QStringLiteral("RequestContextTokenCount"));
+    call << draft << requestId << clientId;
+    QDBusConnection::sessionBus().asyncCall(call);
+}
+
+void LamerBridge::setToolEnabled(const QString &toolId, bool enabled)
+{
+    if (!connected_) {
+        setErrorMessage(QStringLiteral("Lamer AI is still connecting."));
+        return;
+    }
+    QDBusMessage call = methodCall(QStringLiteral("SetToolEnabled"));
+    call << toolId << enabled;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        QDBusPendingReply<bool> reply = *watcher;
+        watcher->deleteLater();
+        if (reply.isError())
+            setErrorMessage(reply.error().message());
+        else if (!reply.value())
+            setErrorMessage(QStringLiteral("That tool could not be enabled."));
         else
             setErrorMessage(QString());
         refresh();
     });
+}
+
+void LamerBridge::setContextSize(int size)
+{
+    if (!connected_)
+        return;
+    QDBusMessage call = methodCall(QStringLiteral("SetContextSize"));
+    call << size;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        QDBusPendingReply<bool> reply = *watcher;
+        watcher->deleteLater();
+        if (reply.isError())
+            setErrorMessage(reply.error().message());
+        else if (!reply.value())
+            setErrorMessage(QStringLiteral("Context size can only be changed while the model is unloaded."));
+        else
+            setErrorMessage(QString());
+        refresh();
+    });
+}
+
+void LamerBridge::setSpeechEnabled(bool enabled)
+{
+    if (!connected_)
+        return;
+    QDBusMessage call = methodCall(QStringLiteral("SetSpeechEnabled"));
+    call << enabled;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, enabled] {
+        QDBusPendingReply<bool> reply = *watcher;
+        watcher->deleteLater();
+        if (reply.isError())
+            setErrorMessage(reply.error().message());
+        else if (!reply.value())
+            setErrorMessage(enabled
+                ? QStringLiteral("Piper is not configured. Choose a local ONNX voice in the desktop studio.")
+                : QStringLiteral("Voice output could not be updated."));
+        else
+            setErrorMessage(QString());
+        refresh();
+    });
+}
+
+void LamerBridge::readAloud(const QString &replyId)
+{
+    if (!connected_ || replyId.isEmpty()) {
+        setErrorMessage(QStringLiteral("Lamer AI is not connected."));
+        return;
+    }
+    QDBusMessage call = methodCall(QStringLiteral("SpeakReply"));
+    call << replyId;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        QDBusPendingReply<bool> reply = *watcher;
+        watcher->deleteLater();
+        if (reply.isError())
+            setErrorMessage(reply.error().message());
+        else if (!reply.value())
+            setErrorMessage(QStringLiteral("That reply is no longer available for Read Aloud."));
+        else
+            setErrorMessage(QString());
+    });
+}
+
+void LamerBridge::handleContextCountReady(int requestId, int tokenCount, int contextSize, bool exact)
+{
+    if (requestId != latestContextRequestId_)
+        return;
+    contextTokens_ = qMax(0, tokenCount);
+    contextSize_ = qMax(1, contextSize);
+    contextCountExact_ = exact;
+    emit contextCountChanged();
+}
+
+void LamerBridge::handleTranscriptUpdated(int revision)
+{
+    if (revision > transcriptRevision_)
+        transcriptRevision_ = revision;
+    refreshTranscript();
+    refresh();
+}
+
+void LamerBridge::handleUnreadMessageChanged(bool unread)
+{
+    setUnreadMessage(unread);
 }
 
 void LamerBridge::clearConversation()
@@ -315,6 +461,25 @@ void LamerBridge::selectModel(const QString &path)
         else
             setErrorMessage(QString());
         refresh();
+    });
+}
+
+void LamerBridge::setWidgetVisible(bool visible)
+{
+    if (!connected_)
+        return;
+
+    QDBusMessage call = methodCall(QStringLiteral("SetWidgetVisible"));
+    call << visible;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        QDBusPendingReply<bool> reply = *watcher;
+        watcher->deleteLater();
+        if (reply.isError()) {
+            setErrorMessage(reply.error().message());
+            return;
+        }
+        setUnreadMessage(reply.value());
     });
 }
 

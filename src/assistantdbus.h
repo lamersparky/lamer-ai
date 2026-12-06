@@ -11,7 +11,7 @@ class AssistantDBusAdaptor final : public QDBusAbstractAdaptor
     Q_CLASSINFO("D-Bus Interface", "org.lamersparky.LamerAI")
 
 public:
-    explicit AssistantDBusAdaptor(AssistantPopup *parent);
+    explicit AssistantDBusAdaptor(AssistantPopup *assistant);
 
 public slots:
     QVariantMap GetSnapshot() const;
@@ -23,5 +23,16 @@ public slots:
     bool SelectModel(const QString &path);
     bool PauseResumePlugin();
     bool CancelPlugin();
+    bool SetContextSize(int size);
+    bool SetSpeechEnabled(bool enabled);
+    bool SpeakReply(const QString &replyId);
+    void RequestContextTokenCount(const QString &draft, int requestId, const QString &clientId);
+    bool SetToolEnabled(const QString &toolId, bool enabled);
+    bool SetWidgetVisible(bool visible);
     void ShowWindow();
+
+signals:
+    void ContextCountReady(int requestId, int tokenCount, int contextSize, bool exact);
+    void TranscriptUpdated(int revision);
+    void UnreadMessageChanged(bool unread);
 };

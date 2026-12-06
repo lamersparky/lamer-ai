@@ -1,0 +1,679 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.plasma.plasmoid
+import org.kde.kirigami as Kirigami
+import "org/lamersparky/lamerbridge" as LamerBridge
+
+PlasmoidItem {
+    id: root
+
+    implicitWidth: 460
+    implicitHeight: 620
+    Plasmoid.title: "LAMER-AI"
+    Plasmoid.icon: "lamer-ai"
+    toolTipMainText: "LAMER-AI"
+    toolTipSubText: bridge.unreadMessage ? "New Gemma reply · click to read" : "Your local assistant · click to open the studio"
+
+    LamerBridge.LamerBridge {
+        id: bridge
+    }
+
+    Connections {
+        target: bridge
+        function onConnectedChanged() {
+            if (bridge.connected && root.expanded)
+                popup.scheduleContextCount()
+        }
+    }
+
+    // Explicit compact target. Plasma's default compact item normally does
+    // this itself, but we bind directly to PlasmoidItem.expanded here so the
+    // click never depends on the global `plasmoid` context object.
+    compactRepresentation: Item {
+        id: compactButton
+        implicitWidth: 42
+        implicitHeight: 42
+        Layout.minimumWidth: 42
+        Layout.minimumHeight: 42
+        Layout.preferredWidth: 42
+        Layout.preferredHeight: 42
+
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            width: Math.min(28, parent.width - 6, parent.height - 6)
+            height: width
+            source: bridge.unreadMessage ? Qt.resolvedUrl("../images/brain-circuit-red.svg") : "lamer-ai"
+        }
+
+        Rectangle {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 3
+            anchors.bottomMargin: 3
+            width: 8
+            height: 8
+            radius: 4
+            color: bridge.unreadMessage ? "#f06570" : (bridge.busy ? "#e2b875" : (bridge.modelReady ? "#6fc5a1" : "#7890a6"))
+            border.width: 1
+            border.color: "#101923"
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            z: 10
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            // Keep the normal desktop arrow over the panel icon.
+            cursorShape: Qt.ArrowCursor
+            Accessible.name: bridge.unreadMessage ? "Open Lamer AI chat, new Gemma reply waiting" : "Open Lamer AI chat"
+            onClicked: {
+                root.expanded = !root.expanded
+                console.info("[Lamer AI] Compact button clicked; expanded=" + root.expanded)
+            }
+        }
+    }
+
+    fullRepresentation: Item {
+        id: popup
+        implicitWidth: 460
+        implicitHeight: 620
+        Layout.minimumWidth: 410
+        Layout.minimumHeight: 540
+        Layout.preferredWidth: 460
+        Layout.preferredHeight: 620
+        property int contextRequestSequence: 0
+
+        Timer {
+            id: contextTokenTimer
+            interval: 320
+            repeat: false
+            onTriggered: {
+                popup.contextRequestSequence += 1
+                bridge.requestContextCount(promptField.text, popup.contextRequestSequence, "widget")
+            }
+        }
+
+        function scheduleContextCount() {
+            contextTokenTimer.restart()
+        }
+
+        function focusPrompt() {
+            promptField.forceActiveFocus()
+        }
+
+        function sendPrompt() {
+            const message = promptField.text.trim()
+            if (message.length > 0 && bridge.modelReady && !bridge.busy && !bridge.pluginActive) {
+                bridge.sendMessage(message)
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 18
+            color: "#0b121b"
+            border.color: "#435466"
+            border.width: 1
+            clip: true
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 9
+
+                // Observatory artwork is the widget's titlebar, not a chat bubble.
+                Item {
+                    id: observatoryTitlebar
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 96
+                    Layout.minimumHeight: 96
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 13
+                        color: "#101c29"
+                        border.color: "#344b60"
+                        border.width: 1
+                        clip: true
+
+                        Image {
+                            anchors.fill: parent
+                            source: Qt.resolvedUrl("../images/lamer-observatory.jpg")
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: true
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#07111a22" }
+                                GradientStop { position: 0.48; color: "#07111a66" }
+                                GradientStop { position: 1.0; color: "#07111aeb" }
+                            }
+                        }
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 17
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.top: parent.top
+                            anchors.topMargin: 12
+                            text: "LAMER-AI"
+                            color: "#91d8d5"
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            font.letterSpacing: 2.2
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 17
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 13
+                            text: "A little space to think bigger"
+                            color: "#ffffff"
+                            font.pixelSize: 20
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.25
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            text: bridge.connected ? bridge.status : "CONNECTING TO LAMER AI"
+                            color: bridge.busy ? "#e2bd82" : (bridge.modelReady ? "#90d4b0" : "#c2d0df")
+                            font.pixelSize: 10
+                            font.bold: true
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: bridge.detail
+                            color: "#93a8bd"
+                            font.pixelSize: 9
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 7
+
+                        Controls.ComboBox {
+                            id: modelSelector
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 140
+                            Layout.preferredHeight: 36
+                            model: bridge.modelNames
+                            currentIndex: bridge.modelPaths.indexOf(bridge.selectedModelPath)
+                            displayText: currentIndex >= 0 ? currentText
+                                : (bridge.modelNames.length > 0 ? "SELECT A GGUF MODEL" : "NO GGUF MODELS FOUND")
+                            enabled: bridge.connected && !bridge.busy && !bridge.modelReady && !bridge.modelSelectionPending && bridge.modelNames.length > 0
+                            font.pixelSize: 10
+                            Controls.ToolTip.text: bridge.modelReady
+                                ? "Unload the current model before selecting another GGUF model"
+                                : "Choose a local GGUF model from ~/AI/models"
+                            Controls.ToolTip.visible: hovered
+                            onActivated: function(index) {
+                                if (index >= 0 && index < bridge.modelPaths.length)
+                                    bridge.selectModel(bridge.modelPaths[index])
+                            }
+                        }
+
+                        Controls.ComboBox {
+                            id: contextSelector
+                            Layout.preferredWidth: 72
+                            Layout.minimumWidth: 72
+                            Layout.preferredHeight: 36
+                            model: ["8K", "32K", "64K", "96K", "140K"]
+                            currentIndex: Math.max(0, [8192, 32768, 65536, 98304, 140282].indexOf(bridge.contextSize))
+                            enabled: bridge.connected && !bridge.busy && !bridge.modelReady
+                            font.pixelSize: 9
+                            Controls.ToolTip.text: "Choose the context window before loading the model"
+                            Controls.ToolTip.visible: hovered
+                            onActivated: function(index) {
+                                const values = [8192, 32768, 65536, 98304, 140282]
+                                if (index >= 0 && index < values.length)
+                                    bridge.setContextSize(values[index])
+                            }
+                        }
+
+                        Controls.Button {
+                            text: bridge.modelReady ? "UNLOAD" : "LOAD"
+                            Layout.minimumWidth: 76
+                            Layout.preferredWidth: 82
+                            highlighted: !bridge.modelReady
+                            enabled: !bridge.busy && !bridge.modelSelectionPending && (bridge.modelReady || bridge.selectedModelPath.length > 0)
+                            Controls.ToolTip.text: bridge.modelReady
+                                ? "Gracefully unload the shared model and release its memory"
+                                : "Load the selected GGUF model"
+                            Controls.ToolTip.visible: hovered
+                            onClicked: bridge.modelReady ? bridge.unloadModel() : bridge.loadModel()
+                        }
+                    }
+                }
+
+                Controls.ProgressBar {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 9
+                    visible: bridge.busy
+                    indeterminate: bridge.progress < 0
+                    from: 0
+                    to: 100
+                    value: bridge.progress < 0 ? 0 : bridge.progress
+                    background: Rectangle {
+                        radius: 5
+                        color: "#192838"
+                        border.color: "#3b5368"
+                    }
+                    contentItem: Item {
+                        implicitHeight: 7
+                        clip: true
+                        Rectangle {
+                            width: parent.width * (bridge.progress < 0 ? 0.38 : bridge.progress / 100)
+                            height: parent.height
+                            radius: 4
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#187c87" }
+                                GradientStop { position: 0.55; color: "#39b0aa" }
+                                GradientStop { position: 1.0; color: "#b3cf9b" }
+                            }
+                            visible: bridge.progress >= 0
+                        }
+                        Rectangle {
+                            width: parent.width * 0.38
+                            height: parent.height
+                            radius: 4
+                            color: "#56bdb6"
+                            opacity: 0.9
+                            visible: bridge.progress < 0
+                            SequentialAnimation on x {
+                                loops: Animation.Infinite
+                                NumberAnimation { from: -sweep.width; to: sweep.parent.width; duration: 1250; easing.type: Easing.InOutSine }
+                            }
+                            id: sweep
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    visible: bridge.pluginActive
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: bridge.task.toUpperCase()
+                        color: "#d8e6f0"
+                        font.pixelSize: 9
+                        font.bold: true
+                        font.letterSpacing: 0.8
+                        elide: Text.ElideRight
+                    }
+                    Controls.Button {
+                        text: bridge.pluginPaused ? "RESUME" : "PAUSE"
+                        Layout.minimumWidth: 76
+                        Layout.preferredWidth: 84
+                        highlighted: bridge.pluginPaused
+                        enabled: bridge.pluginCanPause
+                        onClicked: bridge.pauseResumePlugin()
+                        Controls.ToolTip.text: bridge.pluginPaused
+                            ? "Resume the plugin from its next section or batch"
+                            : "Pause after the current model response is saved"
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.Button {
+                        text: bridge.pluginStopping ? "CANCELLING…" : "CANCEL"
+                        Layout.minimumWidth: 76
+                        Layout.preferredWidth: 84
+                        enabled: bridge.pluginCanCancel
+                        onClicked: bridge.cancelPlugin()
+                        Controls.ToolTip.text: "Stop after the current section or story is saved; completed output is preserved"
+                        Controls.ToolTip.visible: hovered
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 180
+                    radius: 12
+                    color: "#101c29"
+                    border.color: "#2d4256"
+
+                    Flickable {
+                        id: transcriptFlick
+                        anchors.fill: parent
+                        anchors.leftMargin: 9
+                        anchors.topMargin: 9
+                        anchors.bottomMargin: 9
+                        anchors.rightMargin: 17
+                        clip: true
+                        LayoutMirroring.enabled: false
+                        flickableDirection: Flickable.VerticalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+                        property bool followOutput: true
+                        property bool restoringTranscriptPosition: false
+                        property real savedContentY: 0
+
+                        function replaceTranscript(html) {
+                            const previousY = savedContentY
+                            const shouldFollow = followOutput
+                            restoringTranscriptPosition = true
+                            transcriptArea.text = html
+                            Qt.callLater(function() {
+                                const maximumY = Math.max(0, contentHeight - height)
+                                contentY = shouldFollow ? maximumY : Math.min(previousY, maximumY)
+                                savedContentY = contentY
+                                restoringTranscriptPosition = false
+                                followOutput = shouldFollow
+                            })
+                        }
+
+                        onContentYChanged: {
+                            if (!restoringTranscriptPosition) {
+                                savedContentY = contentY
+                                followOutput = contentY + height >= contentHeight - 3
+                            }
+                        }
+
+                        Component.onCompleted: replaceTranscript(bridge.transcriptHtml)
+
+                        Controls.ScrollBar.vertical: Controls.ScrollBar {
+                            id: transcriptScrollBar
+                            parent: transcriptFlick.parent
+                            anchors.top: transcriptFlick.top
+                            anchors.left: transcriptFlick.right
+                            anchors.bottom: transcriptFlick.bottom
+                            policy: Controls.ScrollBar.AsNeeded
+                            width: 8
+                        }
+
+                        Controls.TextArea.flickable: Controls.TextArea {
+                            id: transcriptArea
+                            text: ""
+                            textFormat: TextEdit.RichText
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            onLinkActivated: function(link) {
+                                const prefix = "lamer-speak://"
+                                if (link.startsWith(prefix))
+                                    bridge.readAloud(link.substring(prefix.length))
+                            }
+                            HoverHandler {
+                                cursorShape: transcriptArea.hoveredLink.startsWith("lamer-speak://")
+                                    ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            }
+                            color: "#e3edf6"
+                            selectedTextColor: "#ffffff"
+                            selectionColor: "#286d78"
+                            font.pixelSize: 11
+                            background: null
+
+                        }
+                    }
+
+                    Connections {
+                        target: bridge
+                        function onTranscriptHtmlChanged() {
+                            transcriptFlick.replaceTranscript(bridge.transcriptHtml)
+                            popup.scheduleContextCount()
+                        }
+                        function onMessageAccepted(message) {
+                            if (promptField.text.trim() === message)
+                                promptField.clear()
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: !bridge.modelReady && bridge.modelNames.length === 0
+                    text: "No GGUF models found in ~/AI/models. Use OPEN STUDIO below to browse for a model."
+                    color: "#b5a080"
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text {
+                        text: "CONTEXT"
+                        color: "#88a2b7"
+                        font.pixelSize: 8
+                        font.bold: true
+                        font.letterSpacing: 0.9
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: (bridge.contextCountExact ? "" : "~") +
+                              Number(bridge.contextTokens).toLocaleString(Qt.locale()) + " / " +
+                              Number(bridge.contextSize).toLocaleString(Qt.locale()) + " tokens"
+                        color: bridge.contextTokens >= bridge.contextSize * 0.9 ? "#f0a19a" :
+                               (bridge.contextTokens >= bridge.contextSize * 0.72 ? "#e2bd82" : "#83d0c7")
+                        font.pixelSize: 9
+                        font.bold: true
+                        Controls.ToolTip.text: "Complete input context: system prompt, retained chat history after trimming, current draft, and attached text. Exact chat-template counts remain available during generation; ~ marks a fallback estimate."
+                        Controls.ToolTip.visible: hovered
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 7
+                    Controls.ToolButton {
+                        id: toolsButton
+                        text: ""
+                        implicitWidth: 30
+                        implicitHeight: 30
+                        width: 30
+                        height: 30
+                        padding: 0
+                        spacing: 0
+                        Layout.fillWidth: false
+                        Layout.fillHeight: false
+                        Layout.minimumWidth: 30
+                        Layout.maximumWidth: 30
+                        Layout.preferredWidth: 30
+                        Layout.minimumHeight: 30
+                        Layout.maximumHeight: 30
+                        Layout.preferredHeight: 30
+                        Layout.alignment: Qt.AlignVCenter
+                        enabled: bridge.connected
+                        Accessible.name: "Choose Gemma tools"
+                        Controls.ToolTip.text: "Choose tools Gemma may use in this conversation"
+                        Controls.ToolTip.visible: hovered
+                        onClicked: toolsMenu.open()
+                        contentItem: Item {
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: toolsButton.hovered || toolsButton.down ? "#d9ffff" : "#a9d9dc"
+                                font.pixelSize: 19
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        background: Rectangle {
+                            radius: width / 2
+                            color: toolsButton.down ? "#24505b" : (toolsButton.hovered ? "#1b3948" : "#142332")
+                            border.width: 1
+                            border.color: toolsButton.hovered ? "#5fb8b8" : "#3a5267"
+                        }
+                        Controls.Menu {
+                            id: toolsMenu
+                            x: 0
+                            y: -height - 6
+                            width: 238
+                            Controls.MenuItem {
+                                text: "Save Text to File"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("save_text_to_file") >= 0
+                                onTriggered: bridge.setToolEnabled("save_text_to_file", checked)
+                            }
+                            Controls.MenuSeparator { }
+                            Controls.MenuItem {
+                                text: "List Source Files"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("list_source_files") >= 0
+                                onTriggered: bridge.setToolEnabled("list_source_files", checked)
+                            }
+                            Controls.MenuItem {
+                                text: "Read Source File"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("read_source_file") >= 0
+                                onTriggered: bridge.setToolEnabled("read_source_file", checked)
+                            }
+                            Controls.MenuItem {
+                                text: "Search Source Code"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("search_source_code") >= 0
+                                onTriggered: bridge.setToolEnabled("search_source_code", checked)
+                            }
+                        }
+                    }
+                    Controls.ScrollView {
+                        id: promptScroll
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 120
+                        Layout.minimumHeight: 44
+                        Layout.maximumHeight: 112
+                        Layout.preferredHeight: Math.min(112, Math.max(44,
+                            promptField.contentHeight + promptField.topPadding +
+                            promptField.bottomPadding + 4))
+                        padding: 0
+                        clip: true
+
+                        Controls.TextArea {
+                            id: promptField
+                            width: promptScroll.availableWidth
+                            height: Math.max(promptScroll.availableHeight, implicitHeight)
+                            implicitHeight: contentHeight + topPadding + bottomPadding + 4
+                            enabled: !bridge.pluginActive
+                            placeholderText: bridge.modelReady ? "Ask Gemma something…" : "Type here, then load a model to send…"
+                            wrapMode: TextEdit.Wrap
+                            verticalAlignment: TextEdit.AlignTop
+                            selectByMouse: true
+                            font.pixelSize: 12
+                            color: "#edf3f8"
+                            onTextChanged: popup.scheduleContextCount()
+
+                            Keys.onPressed: function(event) {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                    if (event.modifiers & Qt.ShiftModifier)
+                                        return
+
+                                    event.accepted = true
+                                    popup.sendPrompt()
+                                }
+                            }
+
+                            background: Rectangle {
+                                radius: 10
+                                color: "#142332"
+                                border.color: promptField.activeFocus ? "#5fb8b8" : "#3a5267"
+                            }
+                        }
+                    }
+                    Controls.Button {
+                        id: clearChatButton
+                        objectName: "clearChatButton"
+                        text: "CLEAR CHAT"
+                        Layout.minimumWidth: 96
+                        Layout.preferredWidth: 104
+                        Accessible.name: "Clear chat history and conversation context"
+                        enabled: bridge.connected && !bridge.busy
+                        Controls.ToolTip.text: "Clear the transcript and reset the shared conversation context"
+                        Controls.ToolTip.visible: hovered
+                        onClicked: bridge.clearConversation()
+                    }
+                    Controls.Button {
+                        id: sendButton
+                        text: "SEND"
+                        Layout.minimumWidth: 68
+                        Layout.preferredWidth: 72
+                        highlighted: true
+                        enabled: bridge.modelReady && !bridge.busy && promptField.text.trim().length > 0
+                        onClicked: popup.sendPrompt()
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: bridge.errorMessage.length > 0
+                    text: bridge.errorMessage
+                    color: "#f0a29b"
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: "ONE MODEL · ONE CONVERSATION · YOUR MACHINE"
+                        color: "#71879b"
+                        font.pixelSize: 8
+                        font.bold: true
+                        font.letterSpacing: 0.7
+                    }
+                    Controls.CheckBox {
+                        text: "VOICE"
+                        checked: bridge.speechEnabled
+                        enabled: bridge.connected
+                        font.pixelSize: 9
+                        Controls.ToolTip.text: "Read completed model replies with the local Piper voice configured in the desktop studio"
+                        Controls.ToolTip.visible: hovered
+                        onToggled: bridge.setSpeechEnabled(checked)
+                    }
+                    Controls.ToolButton {
+                        text: "OPEN STUDIO"
+                        Controls.ToolTip.text: "Open the full Lamer AI studio"
+                        Controls.ToolTip.visible: hovered
+                        onClicked: bridge.showDesktopApp()
+                    }
+                }
+            }
+        }
+
+    }
+
+
+    Component.onDestruction: bridge.setWidgetVisible(false)
+
+    onExpandedChanged: {
+        console.info("[Lamer AI] Popup expanded state changed: " + root.expanded)
+        bridge.setWidgetVisible(root.expanded)
+        if (root.expanded) {
+            bridge.refresh()
+            popup.scheduleContextCount()
+            Qt.callLater(function() { popup.focusPrompt() })
+        }
+    }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.expanded
+        onTriggered: bridge.refresh()
+    }
+}

@@ -1,0 +1,5 @@
+--- src/assistantpopup.cpp
++++ src/assistantpopup.cpp
+@@ -2519 +2519 @@
+-        {QStringLiteral("max_tokens"), 768},
++        {QStringLiteral("max_tokens"), 4096},

@@ -10,7 +10,7 @@
         "Icon": "lamer-ai",
         "Id": "com.lamersparky.lamerai",
         "Name": "Lamer AI",
-        "Version": "0.7.10",
+        "Version": "0.11",
         "Website": "https://lamersparky.github.io/let-there-be-source/"
     },
     "KPackageStructure": "Plasma/Applet",

@@ -10,13 +10,21 @@ PlasmoidItem {
 
     implicitWidth: 460
     implicitHeight: 620
-    Plasmoid.title: "Lamer AI"
+    Plasmoid.title: "LAMER-AI"
     Plasmoid.icon: "lamer-ai"
-    toolTipMainText: "Lamer AI"
-    toolTipSubText: "Your local assistant · click to open the studio"
+    toolTipMainText: "LAMER-AI"
+    toolTipSubText: bridge.unreadMessage ? "New Gemma reply · click to read" : "Your local assistant · click to open the studio"
 
     LamerBridge.LamerBridge {
         id: bridge
+    }
+
+    Connections {
+        target: bridge
+        function onConnectedChanged() {
+            if (bridge.connected && root.expanded)
+                popup.scheduleContextCount()
+        }
     }
 
     // Explicit compact target. Plasma's default compact item normally does
@@ -35,7 +43,7 @@ PlasmoidItem {
             anchors.centerIn: parent
             width: Math.min(28, parent.width - 6, parent.height - 6)
             height: width
-            source: "lamer-ai"
+            source: bridge.unreadMessage ? Qt.resolvedUrl("../images/brain-circuit-red.svg") : "lamer-ai"
         }
 
         Rectangle {
@@ -46,7 +54,7 @@ PlasmoidItem {
             width: 8
             height: 8
             radius: 4
-            color: bridge.busy ? "#e2b875" : (bridge.modelReady ? "#6fc5a1" : "#7890a6")
+            color: bridge.unreadMessage ? "#f06570" : (bridge.busy ? "#e2b875" : (bridge.modelReady ? "#6fc5a1" : "#7890a6"))
             border.width: 1
             border.color: "#101923"
         }
@@ -59,7 +67,7 @@ PlasmoidItem {
             preventStealing: true
             // Keep the normal desktop arrow over the panel icon.
             cursorShape: Qt.ArrowCursor
-            Accessible.name: "Open Lamer AI chat"
+            Accessible.name: bridge.unreadMessage ? "Open Lamer AI chat, new Gemma reply waiting" : "Open Lamer AI chat"
             onClicked: {
                 root.expanded = !root.expanded
                 console.info("[Lamer AI] Compact button clicked; expanded=" + root.expanded)
@@ -75,13 +83,50 @@ PlasmoidItem {
         Layout.minimumHeight: 540
         Layout.preferredWidth: 460
         Layout.preferredHeight: 620
-        property bool aboutVisible: false
+        property int contextRequestSequence: 0
+        property int promptFocusRetries: 0
+
+        // Plasma can take focus back while its popup is opening. Retry focus
+        // briefly after activation so the prompt is ready without a second click.
+        Timer {
+            id: promptFocusTimer
+            interval: 90
+            repeat: true
+            onTriggered: {
+                if (!root.expanded || promptField.activeFocus || popup.promptFocusRetries >= 12) {
+                    stop()
+                    return
+                }
+                popup.promptFocusRetries += 1
+                popup.focusPrompt()
+            }
+        }
+
+        Timer {
+            id: contextTokenTimer
+            interval: 320
+            repeat: false
+            onTriggered: {
+                popup.contextRequestSequence += 1
+                bridge.requestContextCount(promptField.text, popup.contextRequestSequence, "widget")
+            }
+        }
+
+        function scheduleContextCount() {
+            contextTokenTimer.restart()
+        }
+
+        function focusPrompt() {
+            if (!root.expanded || !promptField.enabled)
+                return
+            promptField.forceActiveFocus(Qt.PopupFocusReason)
+            promptField.cursorPosition = promptField.length
+        }
 
         function sendPrompt() {
             const message = promptField.text.trim()
-            if (message.length > 0 && bridge.modelReady && !bridge.busy) {
+            if (message.length > 0 && bridge.modelReady && !bridge.busy && !bridge.pluginActive) {
                 bridge.sendMessage(message)
-                promptField.clear()
             }
         }
 
@@ -98,45 +143,66 @@ PlasmoidItem {
                 anchors.margins: 12
                 spacing: 9
 
-                // Illustrated title band: the existing observatory artwork gives
-                // the applet the same visual identity as the full desktop studio.
+                // Observatory artwork is the widget's titlebar, not a chat bubble.
                 Item {
+                    id: observatoryTitlebar
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 104
-                    Layout.minimumHeight: 104
+                    Layout.preferredHeight: 96
+                    Layout.minimumHeight: 96
 
-                    Image {
-                        anchors.fill: parent
-                        source: "../images/lamer-observatory.jpg"
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        cache: true
-                    }
                     Rectangle {
                         anchors.fill: parent
-                        radius: 12
-                        color: "#a008111b"
-                        border.color: "#806d543b"
+                        radius: 13
+                        color: "#101c29"
+                        border.color: "#344b60"
                         border.width: 1
-                    }
-                    Column {
-                        anchors.left: parent.left
-                        anchors.bottom: parent.bottom
-                        anchors.leftMargin: 15
-                        anchors.bottomMargin: 13
-                        spacing: 3
-                        Text {
-                            text: "LAMER AI  /  LOCAL ASSISTANT"
-                            color: "#e0bd88"
-                            font.pixelSize: 9
-                            font.bold: true
-                            font.letterSpacing: 1.6
+                        clip: true
+
+                        Image {
+                            anchors.fill: parent
+                            source: Qt.resolvedUrl("../images/lamer-observatory.jpg")
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: true
                         }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#07111a22" }
+                                GradientStop { position: 0.48; color: "#07111a66" }
+                                GradientStop { position: 1.0; color: "#07111aeb" }
+                            }
+                        }
+
                         Text {
-                            text: "A little space to think bigger."
-                            color: "#fff6e9"
+                            anchors.left: parent.left
+                            anchors.leftMargin: 17
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.top: parent.top
+                            anchors.topMargin: 12
+                            text: "LAMER-AI"
+                            color: "#91d8d5"
                             font.pixelSize: 17
-                            font.bold: true
+                            font.weight: Font.Bold
+                            font.letterSpacing: 2.4
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 17
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 13
+                            text: "A little space to think bigger"
+                            color: "#ffffff"
+                            font.pixelSize: 20
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.25
+                            elide: Text.ElideRight
                         }
                     }
                 }
@@ -189,6 +255,24 @@ PlasmoidItem {
                             onActivated: function(index) {
                                 if (index >= 0 && index < bridge.modelPaths.length)
                                     bridge.selectModel(bridge.modelPaths[index])
+                            }
+                        }
+
+                        Controls.ComboBox {
+                            id: contextSelector
+                            Layout.preferredWidth: 72
+                            Layout.minimumWidth: 72
+                            Layout.preferredHeight: 36
+                            model: ["8K", "32K", "64K", "96K", "140K"]
+                            currentIndex: Math.max(0, [8192, 32768, 65536, 98304, 140282].indexOf(bridge.contextSize))
+                            enabled: bridge.connected && !bridge.busy && !bridge.modelReady
+                            font.pixelSize: 9
+                            Controls.ToolTip.text: "Choose the context window before loading the model"
+                            Controls.ToolTip.visible: hovered
+                            onActivated: function(index) {
+                                const values = [8192, 32768, 65536, 98304, 140282]
+                                if (index >= 0 && index < values.length)
+                                    bridge.setContextSize(values[index])
                             }
                         }
 
@@ -350,6 +434,15 @@ PlasmoidItem {
                             readOnly: true
                             selectByMouse: true
                             wrapMode: TextEdit.Wrap
+                            onLinkActivated: function(link) {
+                                const prefix = "lamer-speak://"
+                                if (link.startsWith(prefix))
+                                    bridge.readAloud(link.substring(prefix.length))
+                            }
+                            HoverHandler {
+                                cursorShape: transcriptArea.hoveredLink.startsWith("lamer-speak://")
+                                    ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            }
                             color: "#e3edf6"
                             selectedTextColor: "#ffffff"
                             selectionColor: "#286d78"
@@ -363,6 +456,11 @@ PlasmoidItem {
                         target: bridge
                         function onTranscriptHtmlChanged() {
                             transcriptFlick.replaceTranscript(bridge.transcriptHtml)
+                            popup.scheduleContextCount()
+                        }
+                        function onMessageAccepted(message) {
+                            if (promptField.text.trim() === message)
+                                promptField.clear()
                         }
                     }
                 }
@@ -378,19 +476,142 @@ PlasmoidItem {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 6
+                    Text {
+                        text: "CONTEXT"
+                        color: "#88a2b7"
+                        font.pixelSize: 8
+                        font.bold: true
+                        font.letterSpacing: 0.9
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: (bridge.contextCountExact ? "" : "~") +
+                              Number(bridge.contextTokens).toLocaleString(Qt.locale()) + " / " +
+                              Number(bridge.contextSize).toLocaleString(Qt.locale()) + " tokens"
+                        color: bridge.contextTokens >= bridge.contextSize * 0.9 ? "#f0a19a" :
+                               (bridge.contextTokens >= bridge.contextSize * 0.72 ? "#e2bd82" : "#83d0c7")
+                        font.pixelSize: 9
+                        font.bold: true
+                        Controls.ToolTip.text: "Complete input context: system prompt, retained chat history after trimming, current draft, and attached text. Exact chat-template counts remain available during generation; ~ marks a fallback estimate."
+                        Controls.ToolTip.visible: hovered
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
                     spacing: 7
-                    Controls.TextField {
-                        id: promptField
+                    Controls.ToolButton {
+                        id: toolsButton
+                        text: ""
+                        implicitWidth: 30
+                        implicitHeight: 30
+                        width: 30
+                        height: 30
+                        padding: 0
+                        spacing: 0
+                        Layout.fillWidth: false
+                        Layout.fillHeight: false
+                        Layout.minimumWidth: 30
+                        Layout.maximumWidth: 30
+                        Layout.preferredWidth: 30
+                        Layout.minimumHeight: 30
+                        Layout.maximumHeight: 30
+                        Layout.preferredHeight: 30
+                        Layout.alignment: Qt.AlignVCenter
+                        enabled: bridge.connected
+                        Accessible.name: "Choose Gemma tools"
+                        Controls.ToolTip.text: "Choose tools Gemma may use in this conversation"
+                        Controls.ToolTip.visible: hovered
+                        onClicked: toolsMenu.open()
+                        contentItem: Item {
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: toolsButton.hovered || toolsButton.down ? "#d9ffff" : "#a9d9dc"
+                                font.pixelSize: 19
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        background: Rectangle {
+                            radius: width / 2
+                            color: toolsButton.down ? "#24505b" : (toolsButton.hovered ? "#1b3948" : "#142332")
+                            border.width: 1
+                            border.color: toolsButton.hovered ? "#5fb8b8" : "#3a5267"
+                        }
+                        Controls.Menu {
+                            id: toolsMenu
+                            x: 0
+                            y: -height - 6
+                            width: 238
+                            Controls.MenuItem {
+                                text: "Save Text to File"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("save_text_to_file") >= 0
+                                onTriggered: bridge.setToolEnabled("save_text_to_file", checked)
+                            }
+                            Controls.MenuSeparator { }
+                            Controls.MenuItem {
+                                text: "List Source Files"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("list_source_files") >= 0
+                                onTriggered: bridge.setToolEnabled("list_source_files", checked)
+                            }
+                            Controls.MenuItem {
+                                text: "Read Source File"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("read_source_file") >= 0
+                                onTriggered: bridge.setToolEnabled("read_source_file", checked)
+                            }
+                            Controls.MenuItem {
+                                text: "Search Source Code"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("search_source_code") >= 0
+                                onTriggered: bridge.setToolEnabled("search_source_code", checked)
+                            }
+                        }
+                    }
+                    Controls.ScrollView {
+                        id: promptScroll
                         Layout.fillWidth: true
                         Layout.minimumWidth: 120
-                        enabled: bridge.modelReady && !bridge.busy
-                        placeholderText: bridge.modelReady ? "Ask Gemma something…" : "Load a model to start chatting"
-                        onAccepted: popup.sendPrompt()
-                        color: "#edf3f8"
-                        background: Rectangle {
-                            radius: 10
-                            color: "#142332"
-                            border.color: promptField.activeFocus ? "#5fb8b8" : "#3a5267"
+                        Layout.minimumHeight: 44
+                        Layout.maximumHeight: 112
+                        Layout.preferredHeight: Math.min(112, Math.max(44,
+                            promptField.contentHeight + promptField.topPadding +
+                            promptField.bottomPadding + 4))
+                        padding: 0
+                        clip: true
+
+                        Controls.TextArea {
+                            id: promptField
+                            width: promptScroll.availableWidth
+                            height: Math.max(promptScroll.availableHeight, implicitHeight)
+                            implicitHeight: contentHeight + topPadding + bottomPadding + 4
+                            enabled: !bridge.pluginActive
+                            placeholderText: bridge.modelReady ? "Ask Gemma something…" : "Type here, then load a model to send…"
+                            wrapMode: TextEdit.Wrap
+                            verticalAlignment: TextEdit.AlignTop
+                            selectByMouse: true
+                            font.pixelSize: 12
+                            color: "#edf3f8"
+                            onTextChanged: popup.scheduleContextCount()
+
+                            Keys.onPressed: function(event) {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                    if (event.modifiers & Qt.ShiftModifier)
+                                        return
+
+                                    event.accepted = true
+                                    popup.sendPrompt()
+                                }
+                            }
+
+                            background: Rectangle {
+                                radius: 10
+                                color: "#142332"
+                                border.color: promptField.activeFocus ? "#5fb8b8" : "#3a5267"
+                            }
                         }
                     }
                     Controls.Button {
@@ -435,12 +656,14 @@ PlasmoidItem {
                         font.bold: true
                         font.letterSpacing: 0.7
                     }
-                    Controls.ToolButton {
-                        text: "ABOUT / LICENSE"
-                        Accessible.name: "Open the widget About page and complete MIT license"
-                        Controls.ToolTip.text: "Widget version, project information, and the complete MIT license"
+                    Controls.CheckBox {
+                        text: "VOICE"
+                        checked: bridge.speechEnabled
+                        enabled: bridge.connected
+                        font.pixelSize: 9
+                        Controls.ToolTip.text: "Read completed model replies with the local Piper voice configured in the desktop studio"
                         Controls.ToolTip.visible: hovered
-                        onClicked: popup.aboutVisible = true
+                        onToggled: bridge.setSpeechEnabled(checked)
                     }
                     Controls.ToolButton {
                         text: "OPEN STUDIO"
@@ -452,129 +675,20 @@ PlasmoidItem {
             }
         }
 
-        // Keep the widget's About and license surface inside the applet itself.
-        // The previous nested popup depended on an overlay that is not reliably
-        // available in Plasma's applet host.
-        Rectangle {
-            id: aboutPanel
-            anchors.fill: parent
-            z: 100
-            visible: popup.aboutVisible
-            radius: 16
-            color: "#0b121b"
-            border.color: "#7790a6"
-            border.width: 1
-
-            readonly property string mitLicenseText: [
-                "MIT License",
-                "",
-                "Copyright (c) 2026 Steven Christopher Lamer",
-                "",
-                "Permission is hereby granted, free of charge, to any person obtaining a copy",
-                "of this software and associated documentation files (the \"Software\"), to deal",
-                "in the Software without restriction, including without limitation the rights",
-                "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
-                "copies of the Software, and to permit persons to whom the Software is",
-                "furnished to do so, subject to the following conditions:",
-                "",
-                "The above copyright notice and this permission notice shall be included in all",
-                "copies or substantial portions of the Software.",
-                "",
-                "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR",
-                "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
-                "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
-                "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
-                "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
-                "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
-                "SOFTWARE."
-            ].join("\n")
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 15
-                spacing: 8
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        Layout.fillWidth: true
-                        text: "ABOUT LAMER AI"
-                        color: "#f0d5ad"
-                        font.pixelSize: 15
-                        font.bold: true
-                    }
-                    Controls.Button {
-                        text: "CLOSE"
-                        onClicked: popup.aboutVisible = false
-                    }
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Version 0.7.10 · Plasma widget"
-                    color: "#e1eaf2"
-                    font.pixelSize: 11
-                    font.bold: true
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Project: https://lamersparky.github.io/let-there-be-source/"
-                    color: "#82c8c7"
-                    font.pixelSize: 9
-                    wrapMode: Text.WrapAnywhere
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: "#34495c"
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "MIT LICENSE · COMPLETE TERMS"
-                    color: "#e0bd88"
-                    font.pixelSize: 11
-                    font.bold: true
-                    font.letterSpacing: 1.0
-                }
-
-                Flickable {
-                    id: licenseFlick
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    contentWidth: width
-                    contentHeight: licenseText.implicitHeight + 8
-                    boundsBehavior: Flickable.StopAtBounds
-                    flickableDirection: Flickable.VerticalFlick
-
-                    Text {
-                        id: licenseText
-                        width: licenseFlick.width - 10
-                        text: aboutPanel.mitLicenseText
-                        color: "#e0e8f0"
-                        font.family: "monospace"
-                        font.pixelSize: 9
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Controls.ScrollBar.vertical: Controls.ScrollBar {
-                        policy: Controls.ScrollBar.AsNeeded
-                    }
-                }
-            }
-        }
     }
+
+
+    Component.onDestruction: bridge.setWidgetVisible(false)
 
     onExpandedChanged: {
         console.info("[Lamer AI] Popup expanded state changed: " + root.expanded)
-        if (root.expanded)
+        bridge.setWidgetVisible(root.expanded)
+        if (root.expanded) {
             bridge.refresh()
-        else
-            popup.aboutVisible = false
+            popup.scheduleContextCount()
+            popup.promptFocusRetries = 0
+            popup.promptFocusTimer.restart()
+        }
     }
 
     Timer {
