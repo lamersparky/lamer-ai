@@ -32,15 +32,6 @@ if [[ "$DATA_HOME" != "$HOME/.local/share" ]]; then
   rm -rf "$HOME/.local/share/plasma/plasmoids/com.lamersparky.lamerai"
 fi
 
-DESKTOP_DIR=""
-if command -v xdg-user-dir >/dev/null 2>&1; then
-  DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
-fi
-if [[ -z "$DESKTOP_DIR" ]]; then
-  DESKTOP_DIR="$HOME/Desktop"
-fi
-rm -f "$DESKTOP_DIR/Lamer AI.desktop"
-
 # Ask the running session bus to forget the removed D-Bus activation file.
 if command -v dbus-send >/dev/null 2>&1; then
   dbus-send --session --type=method_call --dest=org.freedesktop.DBus \
@@ -55,5 +46,5 @@ elif command -v kbuildsycoca5 >/dev/null 2>&1; then
   kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
 fi
 
-printf 'Removed the Lamer AI executable, KDE launcher, desktop shortcut, icon, D-Bus activation file, and Plasma widget.\n'
+printf 'Removed the Lamer AI executable, KDE launcher, icon, D-Bus activation file, and Plasma widget.\n'
 printf 'Models, prompts, source documents, conversations, and application logs were left untouched.\n'

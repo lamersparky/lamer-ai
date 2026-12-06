@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(lamer-ai VERSION 0.7.10 LANGUAGES CXX)
+project(lamer-ai VERSION 0.11 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,10 @@ qt_add_executable(lamer-ai
     src/plugins/kjvscannerplugin.h
     src/plugins/willstoryplugin.cpp
     src/plugins/willstoryplugin.h
+    src/plugins/resumebuilderplugin.cpp
+    src/plugins/resumebuilderplugin.h
+    src/plugins/aitoolsmanager.cpp
+    src/plugins/aitoolsmanager.h
     resources/resources.qrc
 )
 
@@ -83,7 +87,9 @@ set(PLASMOID_QML_MODULE_DIR "${PLASMOID_PACKAGE_DIR}/contents/ui/org/lamersparky
 file(MAKE_DIRECTORY "${PLASMOID_PACKAGE_DIR}/contents/ui" "${PLASMOID_PACKAGE_DIR}/contents/images")
 configure_file(src/plasmoid/metadata.json "${PLASMOID_PACKAGE_DIR}/metadata.json" COPYONLY)
 configure_file(src/plasmoid/main.qml "${PLASMOID_PACKAGE_DIR}/contents/ui/main.qml" COPYONLY)
+configure_file(resources/lamer-team.jpg "${PLASMOID_PACKAGE_DIR}/contents/images/lamer-team.jpg" COPYONLY)
 configure_file(resources/lamer-observatory.jpg "${PLASMOID_PACKAGE_DIR}/contents/images/lamer-observatory.jpg" COPYONLY)
+configure_file(resources/brain-circuit-red.svg "${PLASMOID_PACKAGE_DIR}/contents/images/brain-circuit-red.svg" COPYONLY)
 
 qt_add_qml_module(lamerbridge
     URI org.lamersparky.lamerbridge

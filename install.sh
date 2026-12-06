@@ -28,6 +28,8 @@ validate_widget_scroll_and_cursor() {
   grep -Fq 'savedContentY = contentY' "$qml_file" &&
   grep -Fq 'transcriptFlick.replaceTranscript(bridge.transcriptHtml)' "$qml_file" &&
   grep -Fq 'transcriptHtmlChanged' "$ROOT/src/plasmoid/lamerbridge.h" &&
+  grep -Fq 'TranscriptUpdated' "$ROOT/src/assistantdbus.cpp" &&
+  grep -Fq 'handleTranscriptUpdated' "$ROOT/src/plasmoid/lamerbridge.cpp" &&
   grep -Fq 'NOTIFY transcriptHtmlChanged' "$ROOT/src/plasmoid/lamerbridge.h" &&
   # Explicitly keep the vertical scrollbar on the right side of the transcript.
   grep -Fq 'anchors.left: transcriptFlick.right' "$qml_file" &&
@@ -71,12 +73,27 @@ cmake --build "$BUILD_DIR" --parallel "$(getconf _NPROCESSORS_ONLN 2>/dev/null |
 
 # Refresh staged QML even when reusing an existing build directory.
 install -D -m 0644 "$ROOT/src/plasmoid/main.qml" "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"
+if ! grep -Fq 'A little space to think bigger' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'text: "LAMER-AI"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq '../images/lamer-observatory.jpg' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   [[ ! -s "$PLASMOID_PACKAGE_DIR/contents/images/lamer-observatory.jpg" ]]; then
+  printf 'The Plasma widget is missing its LAMER-AI branded Observatory titlebar.\n' >&2
+  exit 34
+fi
 if ! grep -Fq 'Plasmoid.icon: "lamer-ai"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Eq '^[[:space:]]*compactRepresentation[[:space:]]*:' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Fq 'root.expanded = !root.expanded' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Eq '^[[:space:]]*fullRepresentation[[:space:]]*:' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
   printf 'Staged applet must define a compact button that toggles PlasmoidItem.expanded, and a full chat representation.\n' >&2
   exit 11
+fi
+if ! grep -Fq 'bridge.unreadMessage' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'bridge.setWidgetVisible(root.expanded)' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'SetWidgetVisible' "$ROOT/src/assistantdbus.cpp" || \
+   ! grep -Fq 'UnreadMessageChanged' "$ROOT/src/plasmoid/lamerbridge.cpp" || \
+   [[ ! -s "$PLASMOID_PACKAGE_DIR/contents/images/brain-circuit-red.svg" ]]; then
+  printf 'The staged applet is missing its unread Gemma reply indicator or visibility acknowledgment.\n' >&2
+  exit 33
 fi
 if grep -Fq 'Plasmoid.activationTogglesExpanded' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
   printf 'Staged applet contains an unsupported Plasma property: activationTogglesExpanded.\n' >&2
@@ -117,23 +134,82 @@ if ! validate_widget_scroll_and_cursor "$PLASMOID_PACKAGE_DIR/contents/ui/main.q
   printf 'Staged applet is missing the Flickable manual-scroll, right-side scrollbar, or arrow-cursor behavior.\n' >&2
   exit 20
 fi
-if ! grep -Fq 'text: "ABOUT / LICENSE"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'id: aboutPanel' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'MIT LICENSE · COMPLETE TERMS' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'Version 0.7.10' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'readonly property string mitLicenseText' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq '].join("\n")' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'Copyright (c) 2026 Steven Christopher Lamer' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   grep -Fq 'Controls.Popup' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
-  printf 'The Plasma widget must expose its own in-widget About panel and complete, line-separated MIT license.\n' >&2
+if grep -Fq 'ABOUT / LICENSE' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   grep -Fq 'aboutVisible' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
+  printf 'The compact widget must not waste space on a duplicate About/License panel.\n' >&2
   exit 24
 fi
-if ! grep -Fq 'void AssistantPopup::finishViewModeTransition' "$ROOT/src/assistantpopup.cpp" || \
-   ! grep -Fq 'QTimer::singleShot(100, this, [this, transitionSerial, targetSize]' "$ROOT/src/assistantpopup.cpp" || \
-   ! grep -Fq 'if (stillFullScreen && retry < 20)' "$ROOT/src/assistantpopup.cpp" || \
-   ! grep -Fq 'finishViewModeTransition(transitionSerial, targetSize, retry + 1)' "$ROOT/src/assistantpopup.cpp"; then
-  printf 'The desktop fullscreen-to-window transition is missing its compositor-aware retry path.\n' >&2
+if ! grep -Fq 'contextSizeCombo_' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'contextSelector' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'SetContextSize' "$ROOT/src/assistantdbus.cpp" || \
+   ! grep -Fq 'QString::number(contextSize_)' "$ROOT/src/assistantpopup.cpp"; then
+  printf 'The desktop and widget must both expose the model context-size selector.\n' >&2
   exit 26
+fi
+if ! grep -Fq 'requestContextTokenCount' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq '/v1/chat/completions/input_tokens' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'handleContextCountReady' "$ROOT/src/plasmoid/lamerbridge.h" || \
+   ! grep -Fq 'CONTEXT' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
+  printf 'The live context-window counter is incomplete in the desktop or widget.\n' >&2
+  exit 27
+fi
+if ! grep -Fq 'promptEdit_->setEnabled(!pluginRunning && !stoppingServer_)' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'enabled: !bridge.pluginActive' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'enabled: bridge.modelReady && !bridge.busy' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
+  printf 'Chat input must remain editable during inference while Send alone is locked.\n' >&2
+  exit 28
+fi
+if grep -Eq 'applyViewMode|finishViewModeTransition|viewMode_' "$ROOT/src/assistantpopup.cpp" || \
+   grep -Fq 'View ▾' "$ROOT/src/assistantpopup.cpp"; then
+  printf 'The old Micro/Medium/Full Screen view-mode system must be removed.\n' >&2
+  exit 29
+fi
+if ! grep -Fq 'src/plugins/aitoolsmanager.cpp' "$ROOT/CMakeLists.txt" || \
+   ! grep -Fq 'QSaveFile' "$ROOT/src/plugins/aitoolsmanager.cpp" || \
+   ! grep -Fq 'save_text_to_file' "$ROOT/src/plugins/aitoolsmanager.cpp" || \
+   ! grep -Fq 'read_source_file' "$ROOT/src/plugins/aitoolsmanager.cpp" || \
+   ! grep -Fq 'processToolCall' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'SetToolEnabled' "$ROOT/src/assistantdbus.cpp" || \
+   ! grep -Fq 'setToolEnabled' "$ROOT/src/plasmoid/lamerbridge.cpp" || \
+   ! grep -Fq 'Controls.Menu' "$ROOT/src/plasmoid/main.qml" || \
+   ! grep -Fq 'Save Text to File' "$ROOT/src/plasmoid/main.qml"; then
+  printf 'The native AI tool registry, guarded file writer, or desktop/widget tool selection is incomplete.\n' >&2
+  exit 32
+fi
+if ! grep -Fq 'src/plugins/resumebuilderplugin.cpp' "$ROOT/CMakeLists.txt" || \
+   ! grep -Fq 'Resume Builder' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'NEVER invent employers' "$ROOT/src/plugins/resumebuilderplugin.cpp" || \
+   ! grep -Fq 'QSaveFile file(path)' "$ROOT/src/assistantpopup.cpp"; then
+  printf 'The Resume Builder plugin is missing its form, truthful-generation rules, or reviewed-save path.\n' >&2
+  exit 34
+fi
+if ! grep -Fq 'persistServerIdentity' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'recoverExistingServer' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'isExpectedLlamaServerProcess' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'Recovered existing Gemma model' "$ROOT/src/assistantpopup.cpp"; then
+  printf 'Crash-surviving llama-server detection and health-check recovery are incomplete.\n' >&2
+  exit 35
+fi
+if ! grep -Fq 'setSpeechEnabled' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'cleanedSpeechText' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'SetSpeechEnabled' "$ROOT/src/assistantdbus.cpp" || \
+   ! grep -Fq 'text: "VOICE"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'LISTEN</a>' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'Qt.PointingHandCursor' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
+  printf 'Piper voice output controls, per-reply Listen affordance, or speech cleanup are missing.\n' >&2
+  exit 30
+fi
+if ! grep -Fq 'toolsPage_ = new QWidget(pageStack_)' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'toggleToolsPage' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'toolsSectionButton_' "$ROOT/src/assistantpopup.h"; then
+  printf 'The native AI Tools section is missing from the desktop workspace.\n' >&2
+  exit 36
+fi
+if ! grep -Fq 'Lamer AI 0.11' "$ROOT/README.md" || \
+   ! grep -Fq 'MIT License' "$ROOT/LICENSE" || \
+   ! grep -Fq 'Version %1' "$ROOT/src/assistantpopup.cpp"; then
+  printf 'The 0.11 documentation or desktop About/license information is missing.\n' >&2
+  exit 31
 fi
 
 # Confirm the staged applet is a complete, self-contained Plasma 6 KPackage.
@@ -141,7 +217,9 @@ BRIDGE_DIR="$PLASMOID_PACKAGE_DIR/contents/ui/org/lamersparky/lamerbridge"
 for required in \
   "$PLASMOID_PACKAGE_DIR/metadata.json" \
   "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" \
+  "$PLASMOID_PACKAGE_DIR/contents/images/lamer-team.jpg" \
   "$PLASMOID_PACKAGE_DIR/contents/images/lamer-observatory.jpg" \
+  "$PLASMOID_PACKAGE_DIR/contents/images/brain-circuit-red.svg" \
   "$BRIDGE_DIR/qmldir" \
   "$BRIDGE_DIR/liblamerbridgeplugin.so" \
   "$BRIDGE_DIR/liblamerbridge.so"; do
@@ -224,17 +302,18 @@ if ! validate_widget_scroll_and_cursor "$PLASMOID_DIR/contents/ui/main.qml"; the
   printf 'Installed applet is missing the Flickable manual-scroll, right-side scrollbar, or arrow-cursor behavior.\n' >&2
   exit 21
 fi
-if ! grep -Fq 'text: "ABOUT / LICENSE"' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'id: aboutPanel' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'MIT LICENSE · COMPLETE TERMS' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'Version 0.7.10' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'readonly property string mitLicenseText' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   ! grep -Fq '].join("\n")' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'Copyright (c) 2026 Steven Christopher Lamer' "$PLASMOID_DIR/contents/ui/main.qml" || \
-   grep -Fq 'Controls.Popup' "$PLASMOID_DIR/contents/ui/main.qml"; then
-  printf 'The installed Plasma widget is missing its own in-widget About panel and complete MIT license.\n' >&2
+if ! grep -Fq 'contextSelector' "$PLASMOID_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'bridge.requestContextCount' "$PLASMOID_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'TranscriptUpdated' "$ROOT/src/assistantdbus.cpp" || \
+   grep -Fq 'ABOUT / LICENSE' "$PLASMOID_DIR/contents/ui/main.qml"; then
+  printf 'The installed widget is missing the 0.11 context controls or has a duplicate About panel.\n' >&2
   exit 25
 fi
+if [[ ! -s "$PLASMOID_DIR/contents/images/lamer-team.jpg" || ! -s "$PLASMOID_DIR/contents/images/lamer-observatory.jpg" || ! -s "$PLASMOID_DIR/contents/images/brain-circuit-red.svg" ]]; then
+  printf 'The installed widget is missing its bundled artwork.\n' >&2
+  exit 32
+fi
+
 if command -v ldd >/dev/null 2>&1; then
   for library in \
     "$PLASMOID_DIR/contents/ui/org/lamersparky/lamerbridge/liblamerbridgeplugin.so" \
@@ -251,22 +330,7 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$DESKTOP_FILE"
 fi
 
-# Also create a conventional desktop shortcut when the user's Desktop folder exists.
-DESKTOP_DIR=""
-if command -v xdg-user-dir >/dev/null 2>&1; then
-  DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
-fi
-if [[ -z "$DESKTOP_DIR" ]]; then
-  DESKTOP_DIR="$HOME/Desktop"
-fi
-if [[ -d "$DESKTOP_DIR" ]]; then
-  DESKTOP_SHORTCUT="$DESKTOP_DIR/Lamer AI.desktop"
-  install -m 0755 "$DESKTOP_FILE" "$DESKTOP_SHORTCUT"
-  if command -v gio >/dev/null 2>&1; then
-    gio set "$DESKTOP_SHORTCUT" metadata::trusted true >/dev/null 2>&1 || true
-  fi
-  printf 'Created desktop shortcut: %s\n' "$DESKTOP_SHORTCUT"
-fi
+# No Desktop shortcut is created; the application-menu entry remains installed.
 
 # Refresh D-Bus activation and KDE's service cache.
 if command -v dbus-send >/dev/null 2>&1; then
@@ -284,13 +348,13 @@ if command -v kbuildsycoca6 >/dev/null 2>&1; then
 fi
 
 # Make a standalone Plasma package archive for the Add Widgets / Install from File UI.
-PLASMOID_ARCHIVE="$BUILD_DIR/LamerAI-0.7.10.plasmoid"
+PLASMOID_ARCHIVE="$BUILD_DIR/LamerAI-0.11.plasmoid"
 (
   cd "$PLASMOID_PACKAGE_DIR"
   cmake -E tar cf "$PLASMOID_ARCHIVE" --format=zip .
 )
 
-printf '\nLamer AI 0.7.10 installed.\n'
+printf '\nLamer AI 0.11 installed.\n'
 printf 'Desktop application: %s\n' "$APP_BIN"
 printf 'Plasma applet ID: %s\n' "$PLASMOID_ID"
 printf 'Plasma applet directory: %s\n' "$PLASMOID_DIR"
