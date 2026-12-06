@@ -3,6 +3,7 @@
     <file alias="brain-circuit.svg">brain-circuit.svg</file>
   </qresource>
   <qresource prefix="/artwork">
+    <file alias="lamer-team.jpg">lamer-team.jpg</file>
     <file alias="lamer-observatory.jpg">lamer-observatory.jpg</file>
   </qresource>
 </RCC>
