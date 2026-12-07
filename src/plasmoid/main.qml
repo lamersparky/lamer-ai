@@ -112,6 +112,14 @@ PlasmoidItem {
             }
         }
 
+        Timer {
+            id: transcriptReconcileTimer
+            interval: 1000
+            repeat: true
+            running: root.expanded
+            onTriggered: bridge.refresh()
+        }
+
         function scheduleContextCount() {
             contextTokenTimer.restart()
         }
@@ -175,19 +183,18 @@ PlasmoidItem {
                             }
                         }
 
-                        Text {
+                        Image {
+                            id: lamerAiLogo
                             anchors.left: parent.left
-                            anchors.leftMargin: 17
-                            anchors.right: parent.right
-                            anchors.rightMargin: 14
+                            anchors.leftMargin: 12
                             anchors.top: parent.top
-                            anchors.topMargin: 12
-                            text: "LAMER-AI"
-                            color: "#91d8d5"
-                            font.pixelSize: 17
-                            font.weight: Font.Bold
-                            font.letterSpacing: 2.4
-                            elide: Text.ElideRight
+                            anchors.topMargin: 2
+                            width: 270
+                            height: 54
+                            source: Qt.resolvedUrl("../images/ui-sprites/logo.png")
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            smooth: true
                         }
 
                         Text {
@@ -276,14 +283,27 @@ PlasmoidItem {
                             }
                         }
 
-                        Controls.Button {
-                            text: bridge.modelReady ? "UNLOAD" : "LOAD"
-                            Layout.minimumWidth: 76
-                            Layout.preferredWidth: 82
-                            highlighted: !bridge.modelReady
+                        Controls.ToolButton {
+                            text: ""
+                            Layout.minimumWidth: 40
+                            Layout.maximumWidth: 40
+                            Layout.preferredWidth: 40
+                            Layout.minimumHeight: 40
+                            Layout.preferredHeight: 40
+                            padding: 0
+                            background: null
+                            contentItem: Image {
+                                source: bridge.modelReady
+                                    ? Qt.resolvedUrl("../images/icon-eject.svg")
+                                    : Qt.resolvedUrl("../images/ui-sprites/button-load.png")
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                opacity: parent.enabled ? 1.0 : 0.48
+                            }
                             enabled: !bridge.busy && !bridge.modelSelectionPending && (bridge.modelReady || bridge.selectedModelPath.length > 0)
+                            Accessible.name: bridge.modelReady ? "Unload model" : "Load model"
                             Controls.ToolTip.text: bridge.modelReady
-                                ? "Gracefully unload the shared model and release its memory"
+                                ? "Eject and unload the shared model to release its memory"
                                 : "Load the selected GGUF model"
                             Controls.ToolTip.visible: hovered
                             onClicked: bridge.modelReady ? bridge.unloadModel() : bridge.loadModel()
@@ -350,10 +370,22 @@ PlasmoidItem {
                     }
                     Controls.Button {
                         text: bridge.pluginPaused ? "RESUME" : "PAUSE"
-                        Layout.minimumWidth: 76
+                        Layout.minimumWidth: 80
                         Layout.preferredWidth: 84
+                        Layout.minimumHeight: 54
+                        Layout.preferredHeight: 54
+                        padding: 0
                         highlighted: bridge.pluginPaused
                         enabled: bridge.pluginCanPause
+                        background: null
+                        contentItem: Image {
+                            source: bridge.pluginPaused
+                                ? Qt.resolvedUrl("../images/ui-sprites/button-resume.png")
+                                : Qt.resolvedUrl("../images/ui-sprites/button-pause.png")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            opacity: parent.enabled ? 1.0 : 0.48
+                        }
                         onClicked: bridge.pauseResumePlugin()
                         Controls.ToolTip.text: bridge.pluginPaused
                             ? "Resume the plugin from its next section or batch"
@@ -362,9 +394,19 @@ PlasmoidItem {
                     }
                     Controls.Button {
                         text: bridge.pluginStopping ? "CANCELLING…" : "CANCEL"
-                        Layout.minimumWidth: 76
+                        Layout.minimumWidth: 80
                         Layout.preferredWidth: 84
+                        Layout.minimumHeight: 54
+                        Layout.preferredHeight: 54
+                        padding: 0
                         enabled: bridge.pluginCanCancel
+                        background: null
+                        contentItem: Image {
+                            source: Qt.resolvedUrl("../images/ui-sprites/button-cancel.png")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            opacity: parent.enabled ? 1.0 : 0.48
+                        }
                         onClicked: bridge.cancelPlugin()
                         Controls.ToolTip.text: "Stop after the current section or story is saved; completed output is preserved"
                         Controls.ToolTip.visible: hovered
@@ -381,6 +423,8 @@ PlasmoidItem {
 
                     Flickable {
                         id: transcriptFlick
+                        property bool transcriptUpdatePending: false
+
                         anchors.fill: parent
                         anchors.leftMargin: 9
                         anchors.topMargin: 9
@@ -390,28 +434,39 @@ PlasmoidItem {
                         LayoutMirroring.enabled: false
                         flickableDirection: Flickable.VerticalFlick
                         boundsBehavior: Flickable.StopAtBounds
-                        property bool followOutput: true
-                        property bool restoringTranscriptPosition: false
-                        property real savedContentY: 0
 
-                        function replaceTranscript(html) {
-                            const previousY = savedContentY
-                            const shouldFollow = followOutput
-                            restoringTranscriptPosition = true
-                            transcriptArea.text = html
-                            Qt.callLater(function() {
-                                const maximumY = Math.max(0, contentHeight - height)
-                                contentY = shouldFollow ? maximumY : Math.min(previousY, maximumY)
-                                savedContentY = contentY
-                                restoringTranscriptPosition = false
-                                followOutput = shouldFollow
-                            })
+                        function scheduleFollowOutput() {
+                            transcriptUpdatePending = true
+                            transcriptPositionTimer.restart()
                         }
 
-                        onContentYChanged: {
-                            if (!restoringTranscriptPosition) {
-                                savedContentY = contentY
-                                followOutput = contentY + height >= contentHeight - 3
+                        function replaceTranscript(html) {
+                            transcriptArea.text = html
+                            scheduleFollowOutput()
+                        }
+
+                        onContentHeightChanged: {
+                            if (transcriptUpdatePending)
+                                transcriptPositionTimer.restart()
+                        }
+
+                        onHeightChanged: {
+                            if (root.expanded)
+                                scheduleFollowOutput()
+                        }
+
+                        Timer {
+                            id: transcriptPositionTimer
+                            interval: 55
+                            repeat: false
+                            onTriggered: {
+                                if (!transcriptUpdatePending)
+                                    return
+
+                                transcriptFlick.cancelFlick()
+                                transcriptFlick.contentY = Math.max(
+                                    0, transcriptFlick.contentHeight - transcriptFlick.height)
+                                transcriptUpdatePending = false
                             }
                         }
 
@@ -465,18 +520,35 @@ PlasmoidItem {
                     }
                 }
 
-                Text {
-                    Layout.fillWidth: true
-                    visible: !bridge.modelReady && bridge.modelNames.length === 0
-                    text: "No GGUF models found in ~/AI/models. Use OPEN STUDIO below to browse for a model."
-                    color: "#b5a080"
-                    font.pixelSize: 9
-                    wrapMode: Text.WordWrap
-                }
-
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    Layout.preferredHeight: 26
+                    spacing: 5
+                    Controls.ToolButton {
+                        id: scrollTranscriptToBottomButton
+                        implicitWidth: 24
+                        implicitHeight: 24
+                        padding: 0
+                        background: null
+                        Accessible.name: "Scroll chat to the newest message"
+                        Controls.ToolTip.text: "Scroll to the bottom of the chat"
+                        Controls.ToolTip.visible: hovered
+                        contentItem: Image {
+                            source: Qt.resolvedUrl("../images/ui-sprites/icon-down-arrow.png")
+                            width: 19
+                            height: 19
+                            anchors.centerIn: parent
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            opacity: scrollTranscriptToBottomButton.enabled ? 1.0 : 0.55
+                        }
+                        onClicked: {
+                            transcriptFlick.cancelFlick()
+                            transcriptFlick.contentY = Math.max(
+                                0, transcriptFlick.contentHeight - transcriptFlick.height)
+                            transcriptFlick.transcriptUpdatePending = false
+                        }
+                    }
                     Text {
                         text: "CONTEXT"
                         color: "#88a2b7"
@@ -496,6 +568,15 @@ PlasmoidItem {
                         Controls.ToolTip.text: "Complete input context: system prompt, retained chat history after trimming, current draft, and attached text. Exact chat-template counts remain available during generation; ~ marks a fallback estimate."
                         Controls.ToolTip.visible: hovered
                     }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: !bridge.modelReady && bridge.modelNames.length === 0
+                    text: "No GGUF models found in ~/AI/models. Use STUDIO below to browse for a model."
+                    color: "#b5a080"
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
                 }
 
                 RowLayout {
@@ -569,6 +650,12 @@ PlasmoidItem {
                                 checked: bridge.enabledTools.indexOf("search_source_code") >= 0
                                 onTriggered: bridge.setToolEnabled("search_source_code", checked)
                             }
+                            Controls.MenuItem {
+                                text: "Run Terminal Command"
+                                checkable: true
+                                checked: bridge.enabledTools.indexOf("run_terminal_command") >= 0
+                                onTriggered: bridge.setToolEnabled("run_terminal_command", checked)
+                            }
                         }
                     }
                     Controls.ScrollView {
@@ -617,9 +704,19 @@ PlasmoidItem {
                     Controls.Button {
                         id: clearChatButton
                         objectName: "clearChatButton"
-                        text: "CLEAR CHAT"
-                        Layout.minimumWidth: 96
-                        Layout.preferredWidth: 104
+                        text: "CLEAR"
+                        Layout.minimumWidth: 64
+                        Layout.preferredWidth: 70
+                        Layout.minimumHeight: 42
+                        Layout.preferredHeight: 42
+                        padding: 0
+                        background: null
+                        contentItem: Image {
+                            source: Qt.resolvedUrl("../images/ui-sprites/button-clear.png")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            opacity: clearChatButton.enabled ? 1.0 : 0.48
+                        }
                         Accessible.name: "Clear chat history and conversation context"
                         enabled: bridge.connected && !bridge.busy
                         Controls.ToolTip.text: "Clear the transcript and reset the shared conversation context"
@@ -629,10 +726,23 @@ PlasmoidItem {
                     Controls.Button {
                         id: sendButton
                         text: "SEND"
-                        Layout.minimumWidth: 68
-                        Layout.preferredWidth: 72
+                        Layout.minimumWidth: 64
+                        Layout.preferredWidth: 70
+                        Layout.minimumHeight: 42
+                        Layout.preferredHeight: 42
+                        padding: 0
+                        background: null
+                        contentItem: Image {
+                            source: Qt.resolvedUrl("../images/ui-sprites/button-send.png")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            opacity: sendButton.enabled ? 1.0 : 0.48
+                        }
                         highlighted: true
                         enabled: bridge.modelReady && !bridge.busy && promptField.text.trim().length > 0
+                        Accessible.name: "Send message to Gemma"
+                        Controls.ToolTip.text: "Send message to Gemma"
+                        Controls.ToolTip.visible: hovered
                         onClicked: popup.sendPrompt()
                     }
                 }
@@ -656,20 +766,21 @@ PlasmoidItem {
                         font.bold: true
                         font.letterSpacing: 0.7
                     }
-                    Controls.CheckBox {
-                        text: "VOICE"
-                        checked: bridge.speechEnabled
-                        enabled: bridge.connected
-                        font.pixelSize: 9
-                        Controls.ToolTip.text: "Read completed model replies with the local Piper voice configured in the desktop studio"
-                        Controls.ToolTip.visible: hovered
-                        onToggled: bridge.setSpeechEnabled(checked)
-                    }
                     Controls.ToolButton {
-                        text: "OPEN STUDIO"
+                        text: "STUDIO"
+                        implicitWidth: 76
+                        implicitHeight: 34
+                        padding: 0
+                        background: null
+                        Accessible.name: "Open the full Lamer AI studio"
+                        contentItem: Image {
+                            source: Qt.resolvedUrl("../images/ui-sprites/studio.png")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                        }
                         Controls.ToolTip.text: "Open the full Lamer AI studio"
                         Controls.ToolTip.visible: hovered
-                        onClicked: bridge.showDesktopApp()
+                        onClicked: bridge.toggleDesktopApp()
                     }
                 }
             }
@@ -685,6 +796,7 @@ PlasmoidItem {
         bridge.setWidgetVisible(root.expanded)
         if (root.expanded) {
             bridge.refresh()
+            transcriptFlick.scheduleFollowOutput()
             popup.scheduleContextCount()
             popup.promptFocusRetries = 0
             popup.promptFocusTimer.restart()

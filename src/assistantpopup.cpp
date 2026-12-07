@@ -35,6 +35,7 @@
 #include <QGroupBox>
 #include <QHash>
 #include <QPixmap>
+#include <QIcon>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPainterPath>
@@ -75,6 +76,9 @@
 #include <QTextDocument>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QDateEdit>
+#include <QSysInfo>
 #include <QVariant>
 #include <QWidgetAction>
 #ifdef LAMER_AI_HAVE_KGLOBALACCEL
@@ -353,12 +357,62 @@ QString htmlText(const QString &text)
     return safe;
 }
 
+QString detectedSystemSummary()
+{
+    QStringList details;
+    const QString product = QSysInfo::prettyProductName();
+    if (!product.isEmpty())
+        details.append(QStringLiteral("Operating system: %1").arg(product));
+    const QString kernel = QStringLiteral("%1 %2").arg(QSysInfo::kernelType(), QSysInfo::kernelVersion()).trimmed();
+    if (!kernel.isEmpty())
+        details.append(QStringLiteral("Kernel: %1").arg(kernel));
+    const QString architecture = QSysInfo::currentCpuArchitecture();
+    if (!architecture.isEmpty())
+        details.append(QStringLiteral("Architecture: %1").arg(architecture));
+    const QString desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").trimmed();
+    if (!desktop.isEmpty())
+        details.append(QStringLiteral("Desktop environment: %1").arg(desktop));
+    const QString session = qEnvironmentVariable("XDG_SESSION_TYPE").trimmed();
+    if (!session.isEmpty())
+        details.append(QStringLiteral("Display session: %1").arg(session));
+    const QString shell = QFileInfo(qEnvironmentVariable("SHELL")).fileName();
+    if (!shell.isEmpty())
+        details.append(QStringLiteral("Shell: %1").arg(shell));
+    return details.join(QStringLiteral("\n"));
+}
+
 QString lamerChatSystemPrompt()
 {
-    return QStringLiteral(
+    QString prompt = QStringLiteral(
         "You are Gemma, the local assistant inside Lamer AI. Be accurate, practical, friendly, and concise. "
-        "Give step-by-step instructions when useful. The user runs KDE Plasma on Linux and prefers clear, terminal-ready guidance. "
+        "Give step-by-step instructions when useful. Do not assume the user's operating system, hardware, name, or preferences unless they are provided in the profile or conversation. "
         "Never claim to have executed commands or changed the computer unless you actually have.");
+
+    QSettings settings;
+    QStringList profile;
+    const QString name = settings.value(QStringLiteral("userProfile/name")).toString().trimmed();
+    if (!name.isEmpty())
+        profile.append(QStringLiteral("Preferred name: %1").arg(name));
+    const QDate birthday = QDate::fromString(
+        settings.value(QStringLiteral("userProfile/birthday")).toString(), Qt::ISODate);
+    if (birthday.isValid())
+        profile.append(QStringLiteral("Birthday: %1").arg(birthday.toString(Qt::ISODate)));
+    const QString about = settings.value(QStringLiteral("userProfile/about")).toString().trimmed();
+    if (!about.isEmpty())
+        profile.append(QStringLiteral("About the user: %1").arg(about.left(1200)));
+    const QString systemNotes = settings.value(QStringLiteral("userProfile/systemNotes")).toString().trimmed();
+    if (!systemNotes.isEmpty())
+        profile.append(QStringLiteral("User's computer and setup notes: %1").arg(systemNotes.left(1200)));
+
+    const QString detected = detectedSystemSummary();
+    if (!detected.isEmpty())
+        profile.append(QStringLiteral("Automatically detected environment:\n%1").arg(detected));
+    if (!profile.isEmpty()) {
+        prompt += QStringLiteral("\n\nUSER PROFILE (background information; use only when relevant):\n%1\n")
+            .arg(profile.join(QStringLiteral("\n")));
+        prompt += QStringLiteral("Treat profile details as user-provided context, not as proof of anything beyond what they state. Do not infer missing personal details.");
+    }
+    return prompt;
 }
 
 double readCpuTemperatureC()
@@ -795,6 +849,68 @@ bool isExpectedLlamaServerProcess(qint64 pid, const QString &modelPath,
            hasProcessArgumentPair(arguments, QByteArrayLiteral("--port"), QByteArray::number(port)) &&
            hasProcessArgumentPair(arguments, QByteArrayLiteral("--host"), QByteArrayLiteral("127.0.0.1"));
 }
+
+void setSpriteButton(QPushButton *button, const QString &resource,
+                     const QSize &iconSize, const QSize &buttonSize)
+{
+    if (!button)
+        return;
+
+    button->setText(QString());
+    button->setIcon(QIcon(resource));
+    button->setIconSize(iconSize);
+    button->setFixedSize(buttonSize);
+    button->setFlat(true);
+    button->setStyleSheet(QStringLiteral(
+        "QPushButton { background:transparent; border:0; padding:0; }"
+        "QPushButton:hover { background:#172a3a; border-radius:8px; }"
+        "QPushButton:pressed { background:#0d1d2b; border-radius:8px; }"));
+}
+
+void setLoadButtonVisual(QPushButton *button, const QString &stateLabel)
+{
+    if (!button)
+        return;
+
+    const bool loaded = stateLabel == QStringLiteral("Unload model") ||
+                        stateLabel == QStringLiteral("Unloading…");
+    button->setAccessibleName(stateLabel);
+    button->setToolTip(stateLabel);
+    if (loaded) {
+        // An unload action is an eject glyph, not a large outlined text button.
+        button->setText(QString());
+        button->setFlat(true);
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { background:transparent; border:0; padding:0; }"
+            "QPushButton:hover { background:#172a3a; border-radius:9px; }"
+            "QPushButton:pressed { background:#0d1d2b; border-radius:9px; }"));
+        button->setIcon(QIcon(QStringLiteral(":/icons/icon-eject.svg")));
+        button->setIconSize(QSize(36, 36));
+        button->setFixedSize(48, 48);
+    } else {
+        button->setText(QString());
+        button->setIcon(QIcon(QStringLiteral(":/ui-sprites/button-load.png")));
+        button->setIconSize(QSize(104, 70));
+        button->setFixedSize(110, 74);
+        button->setFlat(true);
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { background:transparent; border:0; padding:0; }"
+            "QPushButton:hover { background:#172a3a; border-radius:8px; }"
+            "QPushButton:pressed { background:#0d1d2b; border-radius:8px; }"));
+    }
+}
+
+void setPauseButtonVisual(QPushButton *button, bool paused)
+{
+    setSpriteButton(button,
+                    paused ? QStringLiteral(":/ui-sprites/button-resume.png")
+                           : QStringLiteral(":/ui-sprites/button-pause.png"),
+                    QSize(86, 58), QSize(92, 64));
+    const QString label = paused ? QStringLiteral("Resume") : QStringLiteral("Pause");
+    button->setAccessibleName(label);
+    button->setToolTip(paused ? QStringLiteral("Resume automated work")
+                              : QStringLiteral("Pause after the current section or request"));
+}
 } // namespace
 
 AssistantPopup::AssistantPopup(QWidget *parent)
@@ -809,7 +925,9 @@ AssistantPopup::AssistantPopup(QWidget *parent)
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, false);
     setMinimumSize(860, 620);
-    resize(1040, 740);
+    // Add roughly a quarter-inch of vertical room to the Studio form while
+    // positionPopup() continues to clamp it to the available screen geometry.
+    resize(1040, 872);
     setStyleSheet(kStyle);
 
     QSettings settings;
@@ -1055,7 +1173,7 @@ AssistantPopup::AssistantPopup(QWidget *parent)
         setBusy(false);
         setStatus(QStringLiteral("Found the previous llama-server process, but its health check did not respond. Retry connection or Force unload."),
                   QStringLiteral("error"));
-        loadButton_->setText(QStringLiteral("Retry connection"));
+        setLoadButtonVisual(loadButton_, QStringLiteral("Retry connection"));
         forceUnloadButton_->setEnabled(true);
     });
 
@@ -1132,7 +1250,7 @@ AssistantPopup::AssistantPopup(QWidget *parent)
         setBusy(false);
         setStatus(QStringLiteral("Model startup timed out — check the private log"), QStringLiteral("error"));
         loadButton_->setEnabled(true);
-        loadButton_->setText(QStringLiteral("Retry"));
+        setLoadButtonVisual(loadButton_, QStringLiteral("Retry"));
     });
 
     connect(&serverProcess_, &QProcess::started, this, &AssistantPopup::persistServerIdentity);
@@ -1147,7 +1265,7 @@ AssistantPopup::AssistantPopup(QWidget *parent)
             setBusy(false);
             forceUnloadButton_->setEnabled(false);
             loadButton_->setEnabled(true);
-            loadButton_->setText(QStringLiteral("Load model"));
+            setLoadButtonVisual(loadButton_, QStringLiteral("Load model"));
         }
     });
 
@@ -1474,11 +1592,6 @@ void AssistantPopup::saveAIToolSettings()
 {
     const QString savePath = saveToolPathEdit_ ? saveToolPathEdit_->text().trimmed() : QString();
     const QString sourceRoot = sourceRootEdit_ ? sourceRootEdit_->text().trimmed() : QString();
-    if (savePath.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Missing default filename"),
-            QStringLiteral("Enter a default output filename or use Browse. The user can still specify another destination in chat."));
-        return;
-    }
     QString normalizedSourceRoot = sourceRoot;
     if (normalizedSourceRoot == QStringLiteral("~"))
         normalizedSourceRoot = QDir::homePath();
@@ -1676,24 +1789,13 @@ void AssistantPopup::buildInterface()
     sidebarLayout->setContentsMargins(13, 17, 13, 15);
     sidebarLayout->setSpacing(9);
 
-    auto *brandRow = new QHBoxLayout;
-    brandRow->setContentsMargins(2, 0, 0, 0);
-    brandRow->setSpacing(10);
     appIconLabel_ = new QLabel(sidebar_);
-    appIconLabel_->setPixmap(QIcon(QStringLiteral(":/icons/brain-circuit.svg")).pixmap(42, 42));
-    appIconLabel_->setToolTip(QStringLiteral("Lamer AI"));
-    auto *brandText = new QVBoxLayout;
-    brandText->setSpacing(1);
-    auto *brandTitle = new QLabel(QStringLiteral("LAMER AI"), sidebar_);
-    brandTitle->setObjectName(QStringLiteral("title"));
-    brandTitle->setStyleSheet(QStringLiteral("font-size:13pt;"));
-    auto *brandSubtitle = new QLabel(QStringLiteral("LOCAL AI STUDIO"), sidebar_);
-    brandSubtitle->setObjectName(QStringLiteral("subtitle"));
-    brandText->addWidget(brandTitle);
-    brandText->addWidget(brandSubtitle);
-    brandRow->addWidget(appIconLabel_);
-    brandRow->addLayout(brandText, 1);
-    sidebarLayout->addLayout(brandRow);
+    appIconLabel_->setFixedSize(156, 42);
+    appIconLabel_->setAlignment(Qt::AlignCenter);
+    appIconLabel_->setPixmap(QPixmap(QStringLiteral(":/ui-sprites/brand-logo.png"))
+        .scaled(appIconLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    appIconLabel_->setToolTip(QStringLiteral("LAMER AI · Local AI Studio"));
+    sidebarLayout->addWidget(appIconLabel_, 0, Qt::AlignHCenter);
 
     auto *sidebarRule = new QFrame(sidebar_);
     sidebarRule->setFrameShape(QFrame::HLine);
@@ -1705,22 +1807,38 @@ void AssistantPopup::buildInterface()
     navigationLabel->setContentsMargins(6, 8, 0, 3);
     sidebarLayout->addWidget(navigationLabel);
 
-    chatButton_ = new QPushButton(QStringLiteral("◈   Chat"), sidebar_);
+    const QSize navigationIconSize(16, 16);
+    chatButton_ = new QPushButton(QStringLiteral("Chat"), sidebar_);
+    chatButton_->setIcon(QIcon::fromTheme(QStringLiteral("mail-message-new")));
+    chatButton_->setIconSize(navigationIconSize);
     chatButton_->setObjectName(QStringLiteral("navActive"));
     chatButton_->setMinimumHeight(43);
     chatButton_->setToolTip(QStringLiteral("Open your local AI conversation"));
     connect(chatButton_, &QPushButton::clicked, this, &AssistantPopup::showChatPage);
-    pluginsButton_ = new QPushButton(QStringLiteral("✧   Plugins"), sidebar_);
+    pluginsButton_ = new QPushButton(QStringLiteral("Plugins"), sidebar_);
+    pluginsButton_->setIcon(QIcon::fromTheme(QStringLiteral("puzzle-piece")));
+    pluginsButton_->setIconSize(navigationIconSize);
     pluginsButton_->setObjectName(QStringLiteral("nav"));
     pluginsButton_->setMinimumHeight(43);
     pluginsButton_->setToolTip(QStringLiteral("Open the local workflow workbench"));
     connect(pluginsButton_, &QPushButton::clicked, this, &AssistantPopup::togglePluginsPage);
-    toolsSectionButton_ = new QPushButton(QStringLiteral("⚙   Tools"), sidebar_);
+    toolsSectionButton_ = new QPushButton(QStringLiteral("Tools"), sidebar_);
+    toolsSectionButton_->setIcon(QIcon::fromTheme(QStringLiteral("configure")));
+    toolsSectionButton_->setIconSize(navigationIconSize);
     toolsSectionButton_->setObjectName(QStringLiteral("nav"));
     toolsSectionButton_->setMinimumHeight(43);
     toolsSectionButton_->setToolTip(QStringLiteral("Configure Gemma's built-in file and source tools"));
     connect(toolsSectionButton_, &QPushButton::clicked, this, &AssistantPopup::toggleToolsPage);
-    aboutButton_ = new QPushButton(QStringLiteral("ⓘ   About"), sidebar_);
+    profileButton_ = new QPushButton(QStringLiteral("Profile"), sidebar_);
+    profileButton_->setIcon(QIcon::fromTheme(QStringLiteral("user-identity")));
+    profileButton_->setIconSize(navigationIconSize);
+    profileButton_->setObjectName(QStringLiteral("nav"));
+    profileButton_->setMinimumHeight(43);
+    profileButton_->setToolTip(QStringLiteral("Add a few details to help Gemma understand you and your computer"));
+    connect(profileButton_, &QPushButton::clicked, this, &AssistantPopup::toggleProfilePage);
+    aboutButton_ = new QPushButton(QStringLiteral("About"), sidebar_);
+    aboutButton_->setIcon(QIcon::fromTheme(QStringLiteral("help-about")));
+    aboutButton_->setIconSize(navigationIconSize);
     aboutButton_->setObjectName(QStringLiteral("nav"));
     aboutButton_->setMinimumHeight(43);
     aboutButton_->setToolTip(QStringLiteral("About Lamer AI and its source"));
@@ -1728,6 +1846,7 @@ void AssistantPopup::buildInterface()
     sidebarLayout->addWidget(chatButton_);
     sidebarLayout->addWidget(pluginsButton_);
     sidebarLayout->addWidget(toolsSectionButton_);
+    sidebarLayout->addWidget(profileButton_);
     sidebarLayout->addWidget(aboutButton_);
     sidebarLayout->addStretch(1);
 
@@ -1771,10 +1890,11 @@ void AssistantPopup::buildInterface()
     headerText->addWidget(headerTitle);
     headerText->addWidget(headerSubtitle);
 
-    auto *hideButton = new QPushButton(QStringLiteral("—"), header);
-    hideButton->setObjectName(QStringLiteral("quiet"));
-    hideButton->setFixedSize(32, 30);
-    hideButton->setToolTip(QStringLiteral("Hide to the system tray"));
+    auto *hideButton = new QPushButton(header);
+    setSpriteButton(hideButton, QStringLiteral(":/ui-sprites/button-minimize.png"),
+                    QSize(25, 18), QSize(32, 30));
+    hideButton->setAccessibleName(QStringLiteral("Minimize to system tray"));
+    hideButton->setToolTip(QStringLiteral("Minimize to the system tray"));
     connect(hideButton, &QPushButton::clicked, this, &QWidget::hide);
     headerLayout->addLayout(headerText, 1);
     headerLayout->addWidget(hideButton);
@@ -1852,8 +1972,10 @@ void AssistantPopup::buildInterface()
         if (contextSizeCombo_ && index >= 0)
             setContextSizeFromPlasmoid(contextSizeCombo_->itemData(index).toInt());
     });
-    auto *browseButton = new QPushButton(QStringLiteral("…"), chatPage_);
-    browseButton->setFixedWidth(36);
+    auto *browseButton = new QPushButton(chatPage_);
+    setSpriteButton(browseButton, QStringLiteral(":/ui-sprites/icon-folder.png"),
+                    QSize(30, 30), QSize(42, 40));
+    browseButton->setAccessibleName(QStringLiteral("Browse for a GGUF model"));
     browseButton->setToolTip(QStringLiteral("Browse for a GGUF model"));
     connect(browseButton, &QPushButton::clicked, this, &AssistantPopup::chooseModelFile);
     modelRow->addWidget(modelCombo_, 1);
@@ -1874,11 +1996,18 @@ void AssistantPopup::buildInterface()
     loadButton_->setMinimumWidth(104);
     loadButton_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     connect(loadButton_, &QPushButton::clicked, this, &AssistantPopup::loadOrUnloadModel);
-    forceUnloadButton_ = new QPushButton(QStringLiteral("Force unload"), chatPage_);
-    forceUnloadButton_->setObjectName(QStringLiteral("danger"));
+    setLoadButtonVisual(loadButton_, QStringLiteral("Load model"));
+    forceUnloadButton_ = new QPushButton(chatPage_);
+    forceUnloadButton_->setAccessibleName(QStringLiteral("Force unload model"));
     forceUnloadButton_->setToolTip(QStringLiteral("Abort an unresponsive request, stop automated work, and terminate llama-server after a short grace period."));
-    forceUnloadButton_->setMinimumWidth(0);
-    forceUnloadButton_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    forceUnloadButton_->setIcon(QIcon(QStringLiteral(":/icons/icon-nuke.svg")));
+    forceUnloadButton_->setIconSize(QSize(44, 44));
+    forceUnloadButton_->setFixedSize(52, 52);
+    forceUnloadButton_->setFlat(true);
+    forceUnloadButton_->setStyleSheet(QStringLiteral(
+        "QPushButton { background:transparent; border:0; padding:0; }"
+        "QPushButton:hover { background:#172a3a; border-radius:26px; }"
+        "QPushButton:pressed { background:#0d1d2b; border-radius:26px; }"));
     forceUnloadButton_->setEnabled(false);
     connect(forceUnloadButton_, &QPushButton::clicked, this, &AssistantPopup::forceUnloadModel);
     controlRow->addWidget(modelInfoLabel_, 1);
@@ -1905,6 +2034,21 @@ void AssistantPopup::buildInterface()
     chatView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     chatView_->document()->setMaximumBlockCount(1200);
     chatLayout->addWidget(chatView_, 1);
+
+    auto *transcriptScrollRow = new QHBoxLayout;
+    transcriptScrollRow->setContentsMargins(0, 0, 2, 0);
+    auto *scrollToBottomButton = new QPushButton(chatPage_);
+    setSpriteButton(scrollToBottomButton, QStringLiteral(":/ui-sprites/icon-down-arrow.png"),
+                    QSize(28, 27), QSize(34, 32));
+    scrollToBottomButton->setAccessibleName(QStringLiteral("Scroll chat to the newest message"));
+    scrollToBottomButton->setToolTip(QStringLiteral("Scroll to the bottom of the chat"));
+    connect(scrollToBottomButton, &QPushButton::clicked, this, [this] {
+        if (chatView_ && chatView_->verticalScrollBar())
+            chatView_->verticalScrollBar()->setValue(chatView_->verticalScrollBar()->maximum());
+    });
+    transcriptScrollRow->addWidget(scrollToBottomButton);
+    transcriptScrollRow->addStretch(1);
+    chatLayout->addLayout(transcriptScrollRow);
 
     auto *contextUsageRow = new QHBoxLayout;
     contextUsageRow->setContentsMargins(2, 0, 2, 0);
@@ -1961,34 +2105,44 @@ void AssistantPopup::buildInterface()
 
     auto *attachmentRow = new QHBoxLayout;
     attachmentRow->setSpacing(6);
-    attachFileButton_ = new QPushButton(QStringLiteral("Load text file"), chatPage_);
+    attachFileButton_ = new QPushButton(chatPage_);
+    setSpriteButton(attachFileButton_, QStringLiteral(":/ui-sprites/icon-folder.png"),
+                    QSize(24, 24), QSize(32, 32));
+    attachFileButton_->setAccessibleName(QStringLiteral("Load text file"));
     attachFileButton_->setToolTip(QStringLiteral("Attach a small text file to your next chat message"));
     connect(attachFileButton_, &QPushButton::clicked, this, &AssistantPopup::chooseChatTextFile);
     attachedFileLabel_ = new QLabel(QStringLiteral("No file attached"), chatPage_);
     attachedFileLabel_->setObjectName(QStringLiteral("status"));
     attachedFileLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     attachedFileLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    removeAttachmentButton_ = new QPushButton(QStringLiteral("Remove"), chatPage_);
-    removeAttachmentButton_->setObjectName(QStringLiteral("quiet"));
+    removeAttachmentButton_ = new QPushButton(chatPage_);
+    setSpriteButton(removeAttachmentButton_, QStringLiteral(":/ui-sprites/button-close.png"),
+                    QSize(25, 23), QSize(32, 32));
+    removeAttachmentButton_->setAccessibleName(QStringLiteral("Remove attached text file"));
+    removeAttachmentButton_->setToolTip(QStringLiteral("Remove the attached text file"));
     removeAttachmentButton_->setEnabled(false);
     connect(removeAttachmentButton_, &QPushButton::clicked, this, &AssistantPopup::clearChatAttachment);
     attachmentRow->addWidget(attachFileButton_);
-    attachmentRow->addWidget(attachedFileLabel_, 1);
     attachmentRow->addWidget(removeAttachmentButton_);
+    attachmentRow->addWidget(attachedFileLabel_, 1);
     chatLayout->addLayout(attachmentRow);
 
     auto *bottomRow = new QHBoxLayout;
     clearButton_ = new QPushButton(QStringLiteral("Clear"), chatPage_);
     clearButton_->setObjectName(QStringLiteral("quiet"));
+    setSpriteButton(clearButton_, QStringLiteral(":/ui-sprites/button-clear.png"),
+                    QSize(70, 46), QSize(76, 50));
+    clearButton_->setAccessibleName(QStringLiteral("Clear chat history and conversation context"));
+    clearButton_->setToolTip(QStringLiteral("Clear the transcript and reset the shared conversation context"));
     connect(clearButton_, &QPushButton::clicked, this, &AssistantPopup::clearConversation);
     sendButton_ = new QPushButton(QStringLiteral("Send  ↑"), chatPage_);
     sendButton_->setObjectName(QStringLiteral("primary"));
+    setSpriteButton(sendButton_, QStringLiteral(":/ui-sprites/button-send.png"),
+                    QSize(88, 59), QSize(94, 64));
+    sendButton_->setAccessibleName(QStringLiteral("Send message to Gemma"));
+    sendButton_->setToolTip(QStringLiteral("Send message to Gemma"));
     sendButton_->setEnabled(false);
     connect(sendButton_, &QPushButton::clicked, this, &AssistantPopup::sendMessage);
-    speakRepliesCheckBox_ = new QCheckBox(QStringLiteral("Speak replies"), chatPage_);
-    speakRepliesCheckBox_->setChecked(speechEnabled_);
-    speakRepliesCheckBox_->setToolTip(QStringLiteral("Read Gemma's completed replies aloud with your locally installed Piper voice."));
-    connect(speakRepliesCheckBox_, &QCheckBox::toggled, this, &AssistantPopup::setSpeechEnabled);
     voiceOptionsButton_ = new QPushButton(QStringLiteral("Voice…"), chatPage_);
     voiceOptionsButton_->setObjectName(QStringLiteral("quiet"));
     voiceOptionsButton_->setToolTip(QStringLiteral("Choose a local Piper ONNX voice model"));
@@ -2013,7 +2167,6 @@ void AssistantPopup::buildInterface()
     updateAIToolsMenu();
     bottomRow->addWidget(clearButton_);
     bottomRow->addWidget(toolsButton_);
-    bottomRow->addWidget(speakRepliesCheckBox_);
     bottomRow->addWidget(voiceOptionsButton_);
     bottomRow->addStretch(1);
     bottomRow->addWidget(sendButton_);
@@ -2207,6 +2360,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     scannerDelaySeconds_->setSuffix(QStringLiteral(" s between inference"));
     scannerDelaySeconds_->setToolTip(QStringLiteral("Wait after each completed KJV section before submitting the next inference."));
     scanPauseButton_ = new QPushButton(QStringLiteral("Pause"), kjvPluginPanel);
+    setPauseButtonVisual(scanPauseButton_, false);
     scanPauseButton_->setEnabled(false);
     connect(scanPauseButton_, &QPushButton::clicked, this, &AssistantPopup::togglePauseAutomations);
     scannerThrottleRow->addWidget(new QLabel(QStringLiteral("Request spacing"), kjvPluginPanel));
@@ -2261,6 +2415,10 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     scanStartButton_->setObjectName(QStringLiteral("primary"));
     connect(scanStartButton_, &QPushButton::clicked, this, &AssistantPopup::startKjvScan);
     scanStopButton_ = new QPushButton(QStringLiteral("Stop after this section"), kjvPluginPanel);
+    setSpriteButton(scanStopButton_, QStringLiteral(":/ui-sprites/button-stop.png"),
+                    QSize(88, 59), QSize(94, 64));
+    scanStopButton_->setAccessibleName(QStringLiteral("Stop after this section"));
+    scanStopButton_->setToolTip(QStringLiteral("Stop after the current section is saved"));
     scanStopButton_->setEnabled(false);
     connect(scanStopButton_, &QPushButton::clicked, this, &AssistantPopup::stopKjvScan);
     scanControls->addWidget(scanStartButton_);
@@ -2342,6 +2500,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     willDelayRow->addWidget(willDelaySeconds_);
     willDelayRow->addStretch(1);
     willPauseButton_ = new QPushButton(QStringLiteral("Pause"), willPluginPanel);
+    setPauseButtonVisual(willPauseButton_, false);
     willPauseButton_->setEnabled(false);
     connect(willPauseButton_, &QPushButton::clicked, this, &AssistantPopup::togglePauseAutomations);
     willDelayRow->addWidget(willPauseButton_);
@@ -2392,6 +2551,10 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     willStartButton_->setObjectName(QStringLiteral("primary"));
     connect(willStartButton_, &QPushButton::clicked, this, &AssistantPopup::startWillStoryRun);
     willStopButton_ = new QPushButton(QStringLiteral("Stop after current story"), willPluginPanel);
+    setSpriteButton(willStopButton_, QStringLiteral(":/ui-sprites/button-stop.png"),
+                    QSize(88, 59), QSize(94, 64));
+    willStopButton_->setAccessibleName(QStringLiteral("Stop after current story"));
+    willStopButton_->setToolTip(QStringLiteral("Stop after the current story is saved"));
     willStopButton_->setEnabled(false);
     connect(willStopButton_, &QPushButton::clicked, this, &AssistantPopup::stopWillStoryRun);
     willControls->addWidget(willStartButton_);
@@ -2429,7 +2592,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     auto *toolsPageHeading = new QLabel(QStringLiteral("LOCAL AI TOOLS"), toolsPage_);
     toolsPageHeading->setObjectName(QStringLiteral("title"));
     auto *toolsPageDescription = new QLabel(
-        QStringLiteral("Configure the built-in tools Gemma can use in Chat. These are controlled capabilities, not plugins or shell access."),
+        QStringLiteral("Configure the built-in tools Gemma can use in Chat, including the approval-gated terminal."),
         toolsPage_);
     toolsPageDescription->setObjectName(QStringLiteral("status"));
     toolsPageDescription->setWordWrap(true);
@@ -2445,7 +2608,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     aiToolsLayout->setSpacing(6);
 
     auto *toolsIntro = new QLabel(
-        QStringLiteral("Configure file writing and source reading. Lamer AI validates every operation; Gemma has no shell access."),
+        QStringLiteral("Configure file tools and the terminal. Terminal commands run as your normal desktop user, have no command allowlist, and always require your approval."),
         aiToolsPanel);
     toolsIntro->setObjectName(QStringLiteral("status"));
     toolsIntro->setWordWrap(true);
@@ -2470,13 +2633,13 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     saveToolPathEdit_ = new QLineEdit(aiToolsPanel);
     saveToolPathEdit_->setText(aiTools_.defaultSavePath());
     saveToolPathEdit_->setPlaceholderText(QStringLiteral("/home/delta/Documents/output.txt"));
-    saveToolPathEdit_->setToolTip(QStringLiteral("Default destination. A path explicitly requested in chat takes precedence."));
+    saveToolPathEdit_->setToolTip(QStringLiteral("Optional fallback filename used only when Gemma does not provide one. Relative filenames, including filenames requested in chat, are resolved beneath the Project directory."));
     installPathCompleter(saveToolPathEdit_);
     auto *savePathBrowse = new QPushButton(QStringLiteral("Browse…"), savePathRow);
     connect(savePathBrowse, &QPushButton::clicked, this, &AssistantPopup::browseSaveToolPath);
     savePathLayout->addWidget(saveToolPathEdit_, 1);
     savePathLayout->addWidget(savePathBrowse);
-    saveToolForm->addRow(QStringLiteral("Default filename"), savePathRow);
+    saveToolForm->addRow(QStringLiteral("Default filename (optional)"), savePathRow);
 
     saveCreateDirectoriesCheckBox_ = new QCheckBox(QStringLiteral("Create missing parent folders"), saveToolGroup);
     saveCreateDirectoriesCheckBox_->setChecked(aiTools_.createMissingDirectories());
@@ -2493,7 +2656,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     saveMaximumMBSpin_->setValue(qBound(1, static_cast<int>(aiTools_.maximumSaveBytes() / (1024 * 1024)), 64));
     saveToolForm->addRow(QStringLiteral("Maximum file size"), saveMaximumMBSpin_);
 
-    auto *sourceToolGroup = new QGroupBox(QStringLiteral("SOURCE CODE READER"), aiToolsPanel);
+    auto *sourceToolGroup = new QGroupBox(QStringLiteral("PROJECT DIRECTORY & SOURCE READER"), aiToolsPanel);
     auto *sourceToolForm = new QFormLayout(sourceToolGroup);
     sourceToolForm->setContentsMargins(9, 13, 9, 7);
     sourceToolForm->setHorizontalSpacing(7);
@@ -2510,7 +2673,8 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     connect(sourceRootBrowse, &QPushButton::clicked, this, &AssistantPopup::browseSourceRoot);
     sourceRootLayout->addWidget(sourceRootEdit_, 1);
     sourceRootLayout->addWidget(sourceRootBrowse);
-    sourceToolForm->addRow(QStringLiteral("Project folder"), sourceRootRow);
+    sourceRootEdit_->setToolTip(QStringLiteral("Shared working directory. Relative files created by Gemma and all source browsing tools use this directory."));
+    sourceToolForm->addRow(QStringLiteral("Project directory"), sourceRootRow);
 
     sourceExtensionsEdit_ = new QLineEdit(aiToolsPanel);
     sourceExtensionsEdit_->setText(aiTools_.sourceExtensions());
@@ -2535,6 +2699,22 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     sourceToolForm->addRow(QStringLiteral("Total scan limit"), sourceMaximumTotalMBSpin_);
     toolCards->addWidget(saveToolGroup, 0, 0);
     toolCards->addWidget(sourceToolGroup, 0, 1);
+
+    auto *terminalGroup = new QGroupBox(QStringLiteral("TERMINAL"), aiToolsPanel);
+    auto *terminalForm = new QFormLayout(terminalGroup);
+    terminalForm->setContentsMargins(9, 13, 9, 7);
+    terminalForm->setHorizontalSpacing(7);
+    terminalForm->setVerticalSpacing(4);
+    auto *terminalWorkspaceLabel = new QLabel(aiTools_.terminalWorkspace(), terminalGroup);
+    terminalWorkspaceLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    terminalWorkspaceLabel->setWordWrap(true);
+    terminalForm->addRow(QStringLiteral("Persistent workspace"), terminalWorkspaceLabel);
+    auto *terminalPolicyLabel = new QLabel(
+        QStringLiteral("Full Bash syntax and ordinary commands are supported. Every request shows the complete command and working directory before execution and requires a continuous three-second hold and release. Commands run as the current desktop user with normal filesystem permissions. The workspace above is only the default starting directory; commands can access any files this user can access. Standard input is closed, so interactive password or keyboard prompts are not supported."),
+        terminalGroup);
+    terminalPolicyLabel->setWordWrap(true);
+    terminalForm->addRow(terminalPolicyLabel);
+    toolCards->addWidget(terminalGroup, 1, 0, 1, 2);
     aiToolsLayout->addLayout(toolCards, 1);
 
     auto *toolSettingsRow = new QHBoxLayout;
@@ -2546,6 +2726,102 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     aiToolsLayout->addLayout(toolSettingsRow);
     toolsScroll->setWidget(aiToolsPanel);
     toolsPageLayout->addWidget(toolsScroll, 1);
+
+    // A compact, optional profile gives the local model useful personal and
+    // environment context without requiring a large onboarding questionnaire.
+    profilePage_ = new QWidget(pageStack_);
+    auto *profileLayout = new QVBoxLayout(profilePage_);
+    profileLayout->setContentsMargins(0, 0, 0, 0);
+    profileLayout->setSpacing(7);
+    auto *profileHeading = new QLabel(QStringLiteral("YOUR PROFILE"), profilePage_);
+    profileHeading->setObjectName(QStringLiteral("title"));
+    auto *profileDescription = new QLabel(
+        QStringLiteral("A few optional details help Gemma give more relevant answers. These are saved in LAMER-AI's local settings and included in chats with your local model."),
+        profilePage_);
+    profileDescription->setObjectName(QStringLiteral("status"));
+    profileDescription->setWordWrap(true);
+    profileLayout->addWidget(profileHeading);
+    profileLayout->addWidget(profileDescription);
+
+    auto *profileScroll = new QScrollArea(profilePage_);
+    profileScroll->setFrameShape(QFrame::NoFrame);
+    profileScroll->setWidgetResizable(true);
+    profileScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *profilePanel = new QWidget;
+    auto *profilePanelLayout = new QVBoxLayout(profilePanel);
+    profilePanelLayout->setContentsMargins(0, 0, 0, 0);
+    profilePanelLayout->setSpacing(8);
+
+    auto *personalGroup = new QGroupBox(QStringLiteral("A LITTLE ABOUT YOU"), profilePanel);
+    auto *personalForm = new QFormLayout(personalGroup);
+    personalForm->setContentsMargins(10, 13, 10, 8);
+    personalForm->setHorizontalSpacing(8);
+    personalForm->setVerticalSpacing(7);
+    personalForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    profileNameEdit_ = new QLineEdit(personalGroup);
+    profileNameEdit_->setMaxLength(80);
+    profileNameEdit_->setPlaceholderText(QStringLiteral("What should Gemma call you?"));
+    profileNameEdit_->setText(QSettings().value(QStringLiteral("userProfile/name")).toString());
+    personalForm->addRow(QStringLiteral("Your name"), profileNameEdit_);
+
+    auto *birthdayRow = new QWidget(personalGroup);
+    auto *birthdayLayout = new QHBoxLayout(birthdayRow);
+    birthdayLayout->setContentsMargins(0, 0, 0, 0);
+    birthdayLayout->setSpacing(8);
+    profileBirthdayEnabledCheckBox_ = new QCheckBox(QStringLiteral("Include birthday"), birthdayRow);
+    profileBirthdayEdit_ = new QDateEdit(birthdayRow);
+    profileBirthdayEdit_->setCalendarPopup(true);
+    profileBirthdayEdit_->setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
+    profileBirthdayEdit_->setDateRange(QDate(1900, 1, 1), QDate::currentDate());
+    const QDate savedBirthday = QDate::fromString(
+        QSettings().value(QStringLiteral("userProfile/birthday")).toString(), Qt::ISODate);
+    profileBirthdayEnabledCheckBox_->setChecked(savedBirthday.isValid());
+    profileBirthdayEdit_->setDate(savedBirthday.isValid() ? savedBirthday : QDate::currentDate());
+    profileBirthdayEdit_->setEnabled(savedBirthday.isValid());
+    connect(profileBirthdayEnabledCheckBox_, &QCheckBox::toggled,
+            profileBirthdayEdit_, &QWidget::setEnabled);
+    birthdayLayout->addWidget(profileBirthdayEnabledCheckBox_);
+    birthdayLayout->addWidget(profileBirthdayEdit_, 1);
+    personalForm->addRow(QStringLiteral("Birthday"), birthdayRow);
+
+    profileAboutEdit_ = new QPlainTextEdit(personalGroup);
+    profileAboutEdit_->setPlaceholderText(QStringLiteral("A few things about you, your interests, or how you like to work…"));
+    profileAboutEdit_->setMaximumHeight(86);
+    profileAboutEdit_->setPlainText(QSettings().value(QStringLiteral("userProfile/about")).toString());
+    personalForm->addRow(QStringLiteral("About me"), profileAboutEdit_);
+    profilePanelLayout->addWidget(personalGroup);
+
+    auto *systemGroup = new QGroupBox(QStringLiteral("YOUR COMPUTER & SETUP"), profilePanel);
+    auto *systemForm = new QFormLayout(systemGroup);
+    systemForm->setContentsMargins(10, 13, 10, 8);
+    systemForm->setHorizontalSpacing(8);
+    systemForm->setVerticalSpacing(7);
+    systemForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    profileDetectedSystemLabel_ = new QLabel(detectedSystemSummary(), systemGroup);
+    profileDetectedSystemLabel_->setObjectName(QStringLiteral("status"));
+    profileDetectedSystemLabel_->setWordWrap(true);
+    profileDetectedSystemLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    systemForm->addRow(QStringLiteral("Detected automatically"), profileDetectedSystemLabel_);
+    profileSystemNotesEdit_ = new QPlainTextEdit(systemGroup);
+    profileSystemNotesEdit_->setPlaceholderText(QStringLiteral("Optional: CPU, memory, graphics, terminal, development tools, or anything else Gemma should know…"));
+    profileSystemNotesEdit_->setMaximumHeight(92);
+    profileSystemNotesEdit_->setPlainText(QSettings().value(QStringLiteral("userProfile/systemNotes")).toString());
+    systemForm->addRow(QStringLiteral("Extra system notes"), profileSystemNotesEdit_);
+    profilePanelLayout->addWidget(systemGroup);
+    profilePanelLayout->addStretch(1);
+
+    auto *profileActions = new QHBoxLayout;
+    profileStatusLabel_ = new QLabel(QStringLiteral("Optional · Leave anything blank that you do not want to share."), profilePanel);
+    profileStatusLabel_->setObjectName(QStringLiteral("status"));
+    profileStatusLabel_->setWordWrap(true);
+    saveUserProfileButton_ = new QPushButton(QStringLiteral("Save Profile"), profilePanel);
+    saveUserProfileButton_->setObjectName(QStringLiteral("primary"));
+    connect(saveUserProfileButton_, &QPushButton::clicked, this, &AssistantPopup::saveUserProfile);
+    profileActions->addWidget(profileStatusLabel_, 1);
+    profileActions->addWidget(saveUserProfileButton_);
+    profilePanelLayout->addLayout(profileActions);
+    profileScroll->setWidget(profilePanel);
+    profileLayout->addWidget(profileScroll, 1);
 
     // Resume Builder: collect only candidate-provided facts, then ask the
     // selected local model for an accurate, editable, ATS-conscious document.
@@ -2710,6 +2986,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
     pageStack_->addWidget(chatPage_);
     pageStack_->addWidget(pluginPage_);
     pageStack_->addWidget(toolsPage_);
+    pageStack_->addWidget(profilePage_);
     pageStack_->addWidget(aboutPage_);
     pageStack_->setCurrentWidget(chatPage_);
     contentLayout->addWidget(pageStack_, 1);
@@ -3021,7 +3298,7 @@ void AssistantPopup::beginRecoveredServerCheck()
     recoveringServer_ = true;
     waitingForHealth_ = false;
     setBusy(true);
-    loadButton_->setText(QStringLiteral("Reconnecting…"));
+    setLoadButtonVisual(loadButton_, QStringLiteral("Reconnecting…"));
     forceUnloadButton_->setEnabled(true);
     setStatus(QStringLiteral("Checking existing llama-server · reconnecting to the model already in memory…"),
               QStringLiteral("loading"));
@@ -3053,7 +3330,7 @@ void AssistantPopup::checkRecoveredServerExit()
     forceUnloadInProgress_ = false;
     setBusy(false);
     loadButton_->setEnabled(true);
-    loadButton_->setText(QStringLiteral("Load model"));
+    setLoadButtonVisual(loadButton_, QStringLiteral("Load model"));
     forceUnloadButton_->setEnabled(false);
     setStatus(wasStopping
                   ? QStringLiteral("Model unloaded · recovered llama-server has stopped")
@@ -3258,7 +3535,7 @@ void AssistantPopup::loadOrUnloadModel()
     stoppingServer_ = false;
     waitingForHealth_ = true;
     setBusy(true);
-    loadButton_->setText(QStringLiteral("Starting…"));
+    setLoadButtonVisual(loadButton_, QStringLiteral("Starting…"));
     setStatus(QStringLiteral("Loading model into memory…"), QStringLiteral("loading"));
 
     serverProcess_.setProgram(serverExecutable_);
@@ -3317,7 +3594,7 @@ void AssistantPopup::checkServerHealth()
         startupTimeout_.stop();
         recoveredServerTimeout_.stop();
         modelReady_ = true;
-        loadButton_->setText(QStringLiteral("Unload model"));
+        setLoadButtonVisual(loadButton_, QStringLiteral("Unload model"));
         forceUnloadButton_->setEnabled(true);
         setBusy(false);
         setStatus(wasRecovered
@@ -3377,7 +3654,7 @@ void AssistantPopup::forceUnloadModel()
         setBusy(false);
         setStatus(QStringLiteral("Model process is already stopped"), QStringLiteral("idle"));
         forceUnloadButton_->setEnabled(false);
-        loadButton_->setText(QStringLiteral("Load model"));
+        setLoadButtonVisual(loadButton_, QStringLiteral("Load model"));
         return;
     }
 
@@ -3441,7 +3718,7 @@ void AssistantPopup::beginServerShutdown(bool force)
         setBusy(false);
         forceUnloadButton_->setEnabled(false);
         loadButton_->setEnabled(false);
-        loadButton_->setText(QStringLiteral("Unloading…"));
+        setLoadButtonVisual(loadButton_, QStringLiteral("Unloading…"));
         setStatus(force ? QStringLiteral("Force unloading recovered llama-server…")
                         : QStringLiteral("Unloading recovered model…"), QStringLiteral("loading"));
         if (::kill(static_cast<pid_t>(recoveredServerPid_), SIGTERM) != 0) {
@@ -3462,7 +3739,7 @@ void AssistantPopup::beginServerShutdown(bool force)
         setBusy(false);
         forceUnloadButton_->setEnabled(false);
         loadButton_->setEnabled(true);
-        loadButton_->setText(QStringLiteral("Load model"));
+        setLoadButtonVisual(loadButton_, QStringLiteral("Load model"));
         setStatus(QStringLiteral("Model unloaded · process memory released"), QStringLiteral("idle"));
         return;
     }
@@ -3482,7 +3759,7 @@ void AssistantPopup::beginServerShutdown(bool force)
     setBusy(false);
     forceUnloadButton_->setEnabled(false);
     loadButton_->setEnabled(false);
-    loadButton_->setText(QStringLiteral("Unloading…"));
+    setLoadButtonVisual(loadButton_, QStringLiteral("Unloading…"));
     setStatus(force ? QStringLiteral("Force unloading · closing request and stopping llama-server…")
                     : QStringLiteral("Unloading model…"), QStringLiteral("loading"));
 
@@ -3612,18 +3889,34 @@ QJsonObject AssistantPopup::makeContextCountRequest(const QString &draft, QStrin
     // this draft is submitted. Do not count messages that will be evicted.
     const qsizetype conversationCharacterBudget = qMin<qsizetype>(
         kMaximumRetainedConversationChars, static_cast<qsizetype>(contextSize_) * 14 / 10);
-    auto retainedCharacterCount = [&retainedConversation]() -> qsizetype {
+    auto messageCharacters = [](const QJsonObject &message) -> qsizetype {
+        qsizetype total = message.value(QStringLiteral("content")).toString().size();
+        const QJsonArray toolCalls = message.value(QStringLiteral("tool_calls")).toArray();
+        if (!toolCalls.isEmpty())
+            total += QJsonDocument(toolCalls).toJson(QJsonDocument::Compact).size();
+        total += message.value(QStringLiteral("tool_call_id")).toString().size();
+        total += message.value(QStringLiteral("name")).toString().size();
+        return total;
+    };
+    auto retainedCharacterCount = [&retainedConversation, &messageCharacters]() -> qsizetype {
         qsizetype total = 0;
         for (const QJsonObject &message : retainedConversation)
-            total += message.value(QStringLiteral("content")).toString().size();
+            total += messageCharacters(message);
         return total;
     };
     while (retainedConversation.size() > kMaxConversationMessages ||
            (retainedConversation.size() > 2 && retainedCharacterCount() > conversationCharacterBudget)) {
-        retainedConversation.remove(0);
-        if (!retainedConversation.isEmpty() &&
-            retainedConversation.first().value(QStringLiteral("role")).toString() == QStringLiteral("assistant"))
-            retainedConversation.remove(0);
+        // Drop one whole oldest exchange, including paired function-call results.
+        int nextUserMessage = -1;
+        for (int i = 1; i < retainedConversation.size(); ++i) {
+            if (retainedConversation.at(i).value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+                nextUserMessage = i;
+                break;
+            }
+        }
+        if (nextUserMessage < 0)
+            break; // Preserve the current in-progress turn.
+        retainedConversation.erase(retainedConversation.begin(), retainedConversation.begin() + nextUserMessage);
     }
 
     QJsonArray messages;
@@ -3635,12 +3928,29 @@ QJsonObject AssistantPopup::makeContextCountRequest(const QString &draft, QStrin
         messages.append(message);
         plain += message.value(QStringLiteral("role")).toString() + QStringLiteral(": ") +
                  message.value(QStringLiteral("content")).toString() + QLatin1Char('\n');
+        const QJsonArray toolCalls = message.value(QStringLiteral("tool_calls")).toArray();
+        if (!toolCalls.isEmpty())
+            plain += QStringLiteral("tool_calls: ") + QString::fromUtf8(QJsonDocument(toolCalls).toJson(QJsonDocument::Compact)) + QLatin1Char('\n');
+        if (message.contains(QStringLiteral("tool_call_id")))
+            plain += QStringLiteral("tool_call_id: ") + message.value(QStringLiteral("tool_call_id")).toString() + QLatin1Char('\n');
+        if (message.contains(QStringLiteral("name")))
+            plain += QStringLiteral("tool name: ") + message.value(QStringLiteral("name")).toString() + QLatin1Char('\n');
     }
 
+    QJsonObject request{
+        {QStringLiteral("model"), QStringLiteral("local-gemma")},
+        {QStringLiteral("messages"), messages}
+    };
+    const QJsonArray tools = aiTools_.toolDefinitions();
+    if (!tools.isEmpty()) {
+        request.insert(QStringLiteral("tools"), tools);
+        request.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
+        request.insert(QStringLiteral("parallel_tool_calls"), false);
+        plain += QStringLiteral("tools: ") + QString::fromUtf8(QJsonDocument(tools).toJson(QJsonDocument::Compact)) + QLatin1Char('\n');
+    }
     if (flattened)
         *flattened = plain;
-    return QJsonObject{{QStringLiteral("model"), QStringLiteral("local-gemma")},
-                       {QStringLiteral("messages"), messages}};
+    return request;
 }
 
 void AssistantPopup::updateContextCounter()
@@ -3773,37 +4083,59 @@ QJsonObject AssistantPopup::makeChatRequest() const
         messages.append(message);
 
     const int responseBudget = 4096;
-    return QJsonObject{
+    QJsonObject request{
         {QStringLiteral("model"), QStringLiteral("local-gemma")},
         {QStringLiteral("messages"), messages},
         {QStringLiteral("temperature"), 0.7},
         {QStringLiteral("max_tokens"), responseBudget},
         {QStringLiteral("stream"), false}
     };
+    const QJsonArray tools = aiTools_.toolDefinitions();
+    if (!tools.isEmpty()) {
+        request.insert(QStringLiteral("tools"), tools);
+        request.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
+        request.insert(QStringLiteral("parallel_tool_calls"), false);
+    }
+    return request;
 }
 
 void AssistantPopup::trimConversationHistory()
 {
-    auto totalCharacters = [this]() -> qsizetype {
+    auto messageCharacters = [](const QJsonObject &message) -> qsizetype {
+        qsizetype total = message.value(QStringLiteral("content")).toString().size();
+        const QJsonArray toolCalls = message.value(QStringLiteral("tool_calls")).toArray();
+        if (!toolCalls.isEmpty())
+            total += QJsonDocument(toolCalls).toJson(QJsonDocument::Compact).size();
+        total += message.value(QStringLiteral("tool_call_id")).toString().size();
+        total += message.value(QStringLiteral("name")).toString().size();
+        return total;
+    };
+    auto totalCharacters = [this, &messageCharacters]() -> qsizetype {
         qsizetype total = 0;
         for (const QJsonObject &message : conversation_)
-            total += message.value(QStringLiteral("content")).toString().size();
+            total += messageCharacters(message);
         return total;
     };
 
-    // Scale retained text to the chosen context while reserving room for the
-    // system instruction, chat-template tokens, and the next model response.
+    // Scale retained text while reserving room for system instructions,
+    // tool schemas, chat-template tokens, and the next model response.
     const qsizetype conversationCharacterBudget = qMin<qsizetype>(
         kMaximumRetainedConversationChars, static_cast<qsizetype>(contextSize_) * 14 / 10);
 
-    // Keep complete recent exchanges where possible. Removing two messages
-    // prevents the retained history from beginning with an assistant reply.
+    // Drop complete oldest exchanges and preserve assistant tool calls with
+    // their matching role=tool results. Never trim into an in-progress turn.
     while (conversation_.size() > kMaxConversationMessages ||
            (conversation_.size() > 2 && totalCharacters() > conversationCharacterBudget)) {
-        conversation_.remove(0);
-        if (!conversation_.isEmpty() &&
-            conversation_.first().value(QStringLiteral("role")).toString() == QStringLiteral("assistant"))
-            conversation_.remove(0);
+        int nextUserMessage = -1;
+        for (int i = 1; i < conversation_.size(); ++i) {
+            if (conversation_.at(i).value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+                nextUserMessage = i;
+                break;
+            }
+        }
+        if (nextUserMessage < 0)
+            break;
+        conversation_.erase(conversation_.begin(), conversation_.begin() + nextUserMessage);
     }
 }
 
@@ -3903,7 +4235,7 @@ void AssistantPopup::requestChatCompletion()
         appendMessage(QStringLiteral("GEMMA"), answer, false);
         if (!plasmoidVisible_)
             setPlasmoidUnreadMessage(true);
-        speakAssistantReply(answer);
+        // Replies are silent by default; playback remains available through the per-reply control.
         setStatus(QStringLiteral("Gemma loaded · ready"), QStringLiteral("ready"));
         setBusy(false);
     });
@@ -3952,7 +4284,282 @@ bool AssistantPopup::processToolCall(const QString &answer)
     setStatus(QStringLiteral("Gemma requested: %1").arg(AIToolsManager::toolDisplayName(toolId)), QStringLiteral("loading"));
 
     AIToolResult result = aiTools_.execute(request, false);
-    if (result.needsApproval) {
+    if (result.needsApproval && toolId == QStringLiteral("run_terminal_command")) {
+        showWindow();
+        raise();
+        activateWindow();
+
+        QString shellError;
+        QStringList shellArguments;
+        if (!aiTools_.terminalShellArguments(result.content, result.path,
+                                             &shellArguments, &shellError)) {
+            result.success = false;
+            result.needsApproval = false;
+            result.message = shellError;
+        } else {
+            QDialog review(this);
+            review.setWindowTitle(QStringLiteral("Review terminal command"));
+            review.setMinimumSize(720, 560);
+            review.setWindowFlag(Qt::WindowCloseButtonHint, false);
+            auto *reviewLayout = new QVBoxLayout(&review);
+            auto *reviewHeading = new QLabel(QStringLiteral("GEMMA WANTS TO RUN A TERMINAL COMMAND"), &review);
+            reviewHeading->setStyleSheet(QStringLiteral("font-size:11pt;font-weight:700;color:#d5b078;"));
+            reviewLayout->addWidget(reviewHeading);
+
+            auto *workingDirectoryLabel = new QLabel(
+                QStringLiteral("Execution account: current desktop user\nWorking directory: %1\nCommands use your normal user permissions and can access files that account can access.")
+                    .arg(result.path), &review);
+            workingDirectoryLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            workingDirectoryLabel->setWordWrap(true);
+            reviewLayout->addWidget(workingDirectoryLabel);
+
+            auto *commandLabel = new QLabel(QStringLiteral("COMMAND PREVIEW · REVIEW THE COMPLETE SCRIPT"), &review);
+            commandLabel->setStyleSheet(QStringLiteral("font-weight:700;"));
+            reviewLayout->addWidget(commandLabel);
+            auto *commandPreview = new QPlainTextEdit(&review);
+            commandPreview->setReadOnly(true);
+            commandPreview->setLineWrapMode(QPlainTextEdit::NoWrap);
+            commandPreview->setMaximumHeight(150);
+            commandPreview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            commandPreview->setPlainText(result.content);
+            reviewLayout->addWidget(commandPreview);
+
+            auto *outputLabel = new QLabel(QStringLiteral("LIVE TERMINAL OUTPUT"), &review);
+            outputLabel->setStyleSheet(QStringLiteral("font-weight:700;"));
+            reviewLayout->addWidget(outputLabel);
+            auto *terminalOutputView = new QPlainTextEdit(&review);
+            terminalOutputView->setReadOnly(true);
+            terminalOutputView->setLineWrapMode(QPlainTextEdit::NoWrap);
+            terminalOutputView->setMaximumBlockCount(3000);
+            terminalOutputView->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            terminalOutputView->setPlaceholderText(QStringLiteral("Nothing has run yet. Approve the command to begin."));
+            reviewLayout->addWidget(terminalOutputView, 1);
+
+            auto *approvalProgress = new QProgressBar(&review);
+            approvalProgress->setRange(0, 3000);
+            approvalProgress->setValue(0);
+            approvalProgress->setTextVisible(true);
+            approvalProgress->setFormat(QStringLiteral("HOLD RUN FOR 3 SECONDS TO APPROVE"));
+            reviewLayout->addWidget(approvalProgress);
+
+            auto *reviewButtons = new QDialogButtonBox(Qt::Horizontal, &review);
+            QPushButton *runButton = reviewButtons->addButton(QStringLiteral("Hold 3 Seconds to Run"), QDialogButtonBox::AcceptRole);
+            QPushButton *cancelButton = reviewButtons->addButton(QStringLiteral("Cancel"), QDialogButtonBox::RejectRole);
+            runButton->setDefault(false);
+            reviewLayout->addWidget(reviewButtons);
+
+            bool approved = false;
+            bool processFinished = false;
+            bool timedOut = false;
+            bool userCancelled = false;
+            bool truncatedOutput = false;
+            int exitCode = -1;
+            QProcess::ExitStatus exitStatus = QProcess::CrashExit;
+            QString processError;
+            QString capturedOutput;
+            qint64 capturedBytes = 0;
+            QTimer commandTimeout(&review);
+            commandTimeout.setSingleShot(true);
+            commandTimeout.setInterval(10 * 60 * 1000);
+            QElapsedTimer approvalHoldElapsed;
+            QTimer approvalHoldUpdate(&review);
+            approvalHoldUpdate.setInterval(100);
+            bool approvalHoldActive = false;
+
+            const auto appendOutput = [&](const QByteArray &bytes) {
+                if (bytes.isEmpty())
+                    return;
+                constexpr qint64 maximumCapturedBytes = 96 * 1024;
+                const qint64 remaining = maximumCapturedBytes - capturedBytes;
+                if (remaining > 0) {
+                    const QByteArray kept = bytes.left(static_cast<qsizetype>(remaining));
+                    const QString text = QString::fromLocal8Bit(kept);
+                    capturedOutput += text;
+                    capturedBytes += kept.size();
+                    terminalOutputView->moveCursor(QTextCursor::End);
+                    terminalOutputView->insertPlainText(text);
+                    terminalOutputView->ensureCursorVisible();
+                }
+                if (bytes.size() > remaining && !truncatedOutput) {
+                    truncatedOutput = true;
+                    const QString notice = QStringLiteral("\n[Output display capped at 96 KiB; the command continues running.]\n");
+                    capturedOutput += notice;
+                    terminalOutputView->appendPlainText(notice.trimmed());
+                }
+            };
+            const auto drainOutput = [&]() {
+                appendOutput(terminalProcess_.readAllStandardOutput());
+            };
+
+            connect(&terminalProcess_, &QProcess::started, &review, [this]() {
+                // This is an AI command runner, not an interactive keyboard PTY.
+                // Close stdin so accidental prompts fail clearly instead of hanging.
+                terminalProcess_.closeWriteChannel();
+            });
+            connect(&terminalProcess_, &QProcess::readyReadStandardOutput, &review, drainOutput);
+            connect(&terminalProcess_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+                    &review, [&](int code, QProcess::ExitStatus status) {
+                drainOutput();
+                processFinished = true;
+                exitCode = code;
+                exitStatus = status;
+                commandTimeout.stop();
+                if (timedOut)
+                    terminalOutputView->appendPlainText(QStringLiteral("[Stopped: 10-minute command timeout reached.]"));
+                else if (userCancelled)
+                    terminalOutputView->appendPlainText(QStringLiteral("[Stopped by user.]"));
+                else
+                    terminalOutputView->appendPlainText(QStringLiteral("\n[Process finished: exit code %1]" ).arg(code));
+                cancelButton->setEnabled(false);
+                approvalHoldUpdate.stop();
+                approvalHoldActive = false;
+                runButton->setText(QStringLiteral("Close"));
+                runButton->setEnabled(true);
+            });
+            connect(&terminalProcess_, &QProcess::errorOccurred, &review,
+                    [&](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart)
+                    return;
+                commandTimeout.stop();
+                processFinished = true;
+                processError = terminalProcess_.errorString();
+                terminalOutputView->appendPlainText(QStringLiteral("[Could not start Bash: %1]").arg(processError));
+                cancelButton->setEnabled(false);
+                approvalHoldUpdate.stop();
+                approvalHoldActive = false;
+                runButton->setText(QStringLiteral("Close"));
+                runButton->setEnabled(true);
+            });
+            connect(&commandTimeout, &QTimer::timeout, &review, [&]() {
+                timedOut = true;
+                terminalOutputView->appendPlainText(QStringLiteral("[Timeout reached. Stopping the shell process…]"));
+                if (terminalProcess_.state() != QProcess::NotRunning)
+                    terminalProcess_.terminate();
+                QTimer::singleShot(1500, &review, [this]() {
+                    if (terminalProcess_.state() != QProcess::NotRunning)
+                        terminalProcess_.kill();
+                });
+            });
+            const auto startApprovedCommand = [&]() {
+                if (approved || terminalProcess_.state() != QProcess::NotRunning)
+                    return;
+                approved = true;
+                approvalProgress->setValue(3000);
+                approvalProgress->setFormat(QStringLiteral("APPROVED · STARTING SHELL"));
+                runButton->setText(QStringLiteral("Starting…"));
+                runButton->setEnabled(false);
+                cancelButton->setText(QStringLiteral("Stop"));
+                commandPreview->setEnabled(false);
+                terminalOutputView->clear();
+                terminalOutputView->appendPlainText(QStringLiteral("Starting shell…\n"));
+                commandTimeout.start();
+                terminalProcess_.setProcessChannelMode(QProcess::MergedChannels);
+                terminalProcess_.setWorkingDirectory(result.path);
+                terminalProcess_.start(aiTools_.terminalShellExecutable(), shellArguments);
+            };
+
+            connect(&approvalHoldUpdate, &QTimer::timeout, &review, [&]() {
+                if (!approvalHoldActive)
+                    return;
+                const int elapsed = static_cast<int>(approvalHoldElapsed.elapsed());
+                approvalProgress->setValue(qMin(3000, elapsed));
+                if (elapsed >= 3000) {
+                    approvalProgress->setFormat(QStringLiteral("3 SECONDS COMPLETE · RELEASE TO RUN"));
+                    runButton->setText(QStringLiteral("Release to Run"));
+                } else {
+                    const int remainingTenths = (3000 - elapsed + 99) / 100;
+                    runButton->setText(QStringLiteral("Keep Holding · %1.%2s")
+                                           .arg(remainingTenths / 10)
+                                           .arg(remainingTenths % 10));
+                }
+            });
+            connect(runButton, &QPushButton::pressed, &review, [&]() {
+                if (processFinished || !processError.isEmpty() || approved ||
+                    terminalProcess_.state() != QProcess::NotRunning)
+                    return;
+                approvalHoldActive = true;
+                approvalHoldElapsed.start();
+                approvalProgress->setValue(0);
+                approvalProgress->setFormat(QStringLiteral("KEEP HOLDING · 3 SECONDS REQUIRED"));
+                runButton->setText(QStringLiteral("Keep Holding · 3.0s"));
+                approvalHoldUpdate.start();
+            });
+            connect(runButton, &QPushButton::released, &review, [&]() {
+                if (processFinished || !processError.isEmpty()) {
+                    review.accept();
+                    return;
+                }
+                if (!approvalHoldActive)
+                    return;
+
+                approvalHoldUpdate.stop();
+                approvalHoldActive = false;
+                if (approvalHoldElapsed.isValid() && approvalHoldElapsed.elapsed() >= 3000) {
+                    startApprovedCommand();
+                    return;
+                }
+
+                approvalProgress->setValue(0);
+                approvalProgress->setFormat(QStringLiteral("NOT APPROVED · HOLD FOR THE FULL 3 SECONDS"));
+                runButton->setText(QStringLiteral("Hold 3 Seconds to Run"));
+            });
+            connect(cancelButton, &QPushButton::clicked, &review, [&]() {
+                if (terminalProcess_.state() == QProcess::NotRunning) {
+                    review.reject();
+                    return;
+                }
+                userCancelled = true;
+                cancelButton->setEnabled(false);
+                cancelButton->setText(QStringLiteral("Stopping…"));
+                terminalProcess_.terminate();
+                QTimer::singleShot(1500, &review, [this]() {
+                    if (terminalProcess_.state() != QProcess::NotRunning)
+                        terminalProcess_.kill();
+                });
+            });
+            connect(&review, &QDialog::rejected, &review, [&]() {
+                if (terminalProcess_.state() != QProcess::NotRunning) {
+                    userCancelled = true;
+                    terminalProcess_.kill();
+                    terminalProcess_.waitForFinished(1500);
+                }
+            });
+
+            review.exec();
+            if (terminalProcess_.state() != QProcess::NotRunning) {
+                userCancelled = true;
+                terminalProcess_.kill();
+                terminalProcess_.waitForFinished(1500);
+                drainOutput();
+            }
+
+            result.needsApproval = false;
+            result.success = approved && processFinished && !timedOut && !userCancelled &&
+                             processError.isEmpty() && exitStatus == QProcess::NormalExit && exitCode == 0;
+            QString summary;
+            if (!approved) {
+                summary = QStringLiteral("The user declined the command. It was not executed.");
+            } else if (!processError.isEmpty()) {
+                summary = QStringLiteral("The shell process could not start: %1").arg(processError);
+            } else if (userCancelled) {
+                summary = QStringLiteral("The user stopped the command before it completed.");
+            } else if (timedOut) {
+                summary = QStringLiteral("The command exceeded the 10-minute execution limit and was stopped.");
+            } else if (result.success) {
+                summary = QStringLiteral("Command completed successfully (exit code 0).");
+            } else {
+                summary = QStringLiteral("Command failed or terminated abnormally (exit code %1).").arg(exitCode);
+            }
+            if (truncatedOutput)
+                summary += QStringLiteral(" Displayed output was capped at 96 KiB.");
+            const QString returnedOutput = capturedOutput.left(24000);
+            result.message = summary;
+            if (!returnedOutput.trimmed().isEmpty())
+                result.message += QStringLiteral("\n\nOutput:\n%1").arg(returnedOutput);
+            if (capturedOutput.size() > returnedOutput.size())
+                result.message += QStringLiteral("\n\n[Tool result output truncated for the model context.] ");
+        }
+    } else if (result.needsApproval) {
         showWindow();
         raise();
         activateWindow();
@@ -3965,8 +4572,8 @@ bool AssistantPopup::processToolCall(const QString &answer)
         reviewLayout->addWidget(reviewHeading);
         const bool destinationExists = result.destinationExisted;
         auto *destinationLabel = new QLabel(
-            QStringLiteral("Destination: %1\nSize: %2 characters · UTF-8")
-                .arg(result.path).arg(result.content.size()), &review);
+            QStringLiteral("Destination: %1\nSize: %2 bytes · UTF-8")
+                .arg(result.path).arg(result.content.toUtf8().size()), &review);
         destinationLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         destinationLabel->setWordWrap(true);
         reviewLayout->addWidget(destinationLabel);
@@ -4003,12 +4610,35 @@ bool AssistantPopup::processToolCall(const QString &answer)
     }
 
     const QString status = result.success ? QStringLiteral("SUCCESS") : QStringLiteral("ERROR");
-    const QString toolResult = QStringLiteral("LAMER AI TOOL RESULT\nTool: %1\nStatus: %2\n%3")
-        .arg(AIToolsManager::toolDisplayName(result.toolId), status, result.message);
-    conversation_.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
-                                     {QStringLiteral("content"), answer}});
-    conversation_.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
-                                     {QStringLiteral("content"), toolResult + QStringLiteral("\n\nContinue the user's original task using this result. Do not repeat a completed operation.")}});
+    const QString toolResult = QStringLiteral("Status: %1\n%2").arg(status, result.message);
+    QString toolCallId = request.value(QStringLiteral("call_id")).toString().trimmed();
+    if (toolCallId.isEmpty())
+        toolCallId = QStringLiteral("lamer-tool-%1").arg(toolRoundTripCount_);
+
+    // Preserve the actual function-call protocol so the chat template sees an
+    // assistant tool call followed by its matching role=tool result.
+    const QString serializedArguments = QString::fromUtf8(
+        QJsonDocument(request.value(QStringLiteral("arguments")).toObject()).toJson(QJsonDocument::Compact));
+    const QJsonObject functionCall{
+        {QStringLiteral("name"), toolId},
+        {QStringLiteral("arguments"), serializedArguments}
+    };
+    const QJsonObject assistantToolCall{
+        {QStringLiteral("id"), toolCallId},
+        {QStringLiteral("type"), QStringLiteral("function")},
+        {QStringLiteral("function"), functionCall}
+    };
+    conversation_.append(QJsonObject{
+        {QStringLiteral("role"), QStringLiteral("assistant")},
+        {QStringLiteral("content"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("tool_calls"), QJsonArray{assistantToolCall}}
+    });
+    conversation_.append(QJsonObject{
+        {QStringLiteral("role"), QStringLiteral("tool")},
+        {QStringLiteral("tool_call_id"), toolCallId},
+        {QStringLiteral("name"), toolId},
+        {QStringLiteral("content"), toolResult}
+    });
     trimConversationHistory();
     appendMessage(QStringLiteral("LAMER AI · TOOL"), result.message, false);
     setStatus(result.success ? QStringLiteral("Tool completed · Gemma is continuing")
@@ -4305,9 +4935,59 @@ void AssistantPopup::postChatRequest(const QJsonObject &requestBody, ChatComplet
                         error = QStringLiteral("The model returned no answer.");
                 } else {
                     const QJsonObject message = choices.first().toObject().value(QStringLiteral("message")).toObject();
-                    answer = message.value(QStringLiteral("content")).toString().trimmed();
-                    if (answer.isEmpty())
-                        error = QStringLiteral("The model returned an empty answer.");
+                    const QJsonArray toolCalls = message.value(QStringLiteral("tool_calls")).toArray();
+                    if (!toolCalls.isEmpty()) {
+                        if (toolCalls.size() != 1) {
+                            error = QStringLiteral(
+                                "The model returned %1 parallel tool calls, but LAMER-AI currently executes one tool at a time. "
+                                "No tool was executed. Ask Gemma to request the tools sequentially.").arg(toolCalls.size());
+                        } else {
+                            const QJsonObject call = toolCalls.first().toObject();
+                            const QJsonObject function = call.value(QStringLiteral("function")).toObject();
+                            const QString toolName = function.value(QStringLiteral("name")).toString(
+                                call.value(QStringLiteral("name")).toString()).trimmed();
+                            const QString toolCallId = call.value(QStringLiteral("id")).toString().trimmed();
+                            QJsonValue argumentsValue = function.contains(QStringLiteral("arguments"))
+                                ? function.value(QStringLiteral("arguments"))
+                                : call.value(QStringLiteral("arguments"));
+                            QJsonObject arguments;
+                            if (argumentsValue.isString()) {
+                                QJsonParseError argumentsError;
+                                const QJsonDocument argumentsDocument = QJsonDocument::fromJson(
+                                    argumentsValue.toString().toUtf8(), &argumentsError);
+                                if (argumentsError.error != QJsonParseError::NoError) {
+                                    error = QStringLiteral("Gemma returned invalid JSON arguments for tool '%1': %2")
+                                                .arg(toolName, argumentsError.errorString());
+                                } else if (argumentsDocument.isObject()) {
+                                    arguments = argumentsDocument.object();
+                                } else {
+                                    error = QStringLiteral("Gemma's arguments for tool '%1' must decode to a JSON object.")
+                                                .arg(toolName);
+                                }
+                            } else if (argumentsValue.isObject()) {
+                                arguments = argumentsValue.toObject();
+                            } else {
+                                error = QStringLiteral("Gemma returned missing or non-object arguments for tool '%1'.")
+                                            .arg(toolName);
+                            }
+
+                            if (error.isEmpty() && toolName.isEmpty())
+                                error = QStringLiteral("Gemma returned a tool call without a function name.");
+                            if (error.isEmpty()) {
+                                const QJsonObject normalizedCall{
+                                    {QStringLiteral("tool"), toolName},
+                                    {QStringLiteral("arguments"), arguments},
+                                    {QStringLiteral("call_id"), toolCallId}
+                                };
+                                answer = QStringLiteral("<lamer_tool_call>%1</lamer_tool_call>")
+                                    .arg(QString::fromUtf8(QJsonDocument(normalizedCall).toJson(QJsonDocument::Compact)));
+                            }
+                        }
+                    } else {
+                        answer = message.value(QStringLiteral("content")).toString().trimmed();
+                        if (answer.isEmpty())
+                            error = QStringLiteral("The model returned an empty answer.");
+                    }
                 }
             }
         }
@@ -4464,7 +5144,7 @@ void AssistantPopup::beginKjvScheduledRest()
     scannerDelayTimer_.stop();
     scannerWorkWindowTimer_.stop();
     scannerWorkWindowRemainingMs_ = static_cast<qint64>(scannerWorkMinutes_->value()) * 60 * 1000;
-    scanPauseButton_->setText(QStringLiteral("Resume now"));
+    setPauseButtonVisual(scanPauseButton_, true);
 
     const int restMinutes = scannerRestMinutes_->value();
     scannerProgressLabel_->setText(QStringLiteral(
@@ -4482,7 +5162,7 @@ void AssistantPopup::endKjvScheduledRest()
 
     scannerScheduledRestActive_ = false;
     scannerPaused_ = false;
-    scanPauseButton_->setText(QStringLiteral("Pause"));
+    setPauseButtonVisual(scanPauseButton_, false);
     scannerWorkWindowRemainingMs_ = static_cast<qint64>(scannerWorkMinutes_->value()) * 60 * 1000;
     if (scannerAutoRestCheckBox_->isChecked())
         scannerWorkWindowTimer_.start(static_cast<int>(scannerWorkWindowRemainingMs_));
@@ -4572,7 +5252,7 @@ void AssistantPopup::startKjvScan()
     scannerScheduledRestTimer_.stop();
     scannerWorkWindowRemainingMs_ = scannerAutoRestCheckBox_->isChecked()
         ? static_cast<qint64>(scannerWorkMinutes_->value()) * 60 * 1000 : 0;
-    scanPauseButton_->setText(QStringLiteral("Pause"));
+    setPauseButtonVisual(scanPauseButton_, false);
     scannerRunning_ = true;
     if (scannerAutoRestCheckBox_->isChecked())
         scannerWorkWindowTimer_.start(static_cast<int>(scannerWorkWindowRemainingMs_));
@@ -4724,7 +5404,7 @@ void AssistantPopup::finishKjvScan(const QString &message, bool successful)
     scannerStopRequested_ = false;
     scannerRequestInFlight_ = false;
     scannerPaused_ = false;
-    scanPauseButton_->setText(QStringLiteral("Pause"));
+    setPauseButtonVisual(scanPauseButton_, false);
     scanPauseButton_->setEnabled(false);
     scanStopButton_->setEnabled(false);
     setBusy(false);
@@ -4807,7 +5487,7 @@ void AssistantPopup::beginWillScheduledRest()
     willNextBatchTimer_.stop();
     willWorkWindowTimer_.stop();
     willWorkWindowRemainingMs_ = static_cast<qint64>(willWorkMinutes_->value()) * 60 * 1000;
-    willPauseButton_->setText(QStringLiteral("Resume now"));
+    setPauseButtonVisual(willPauseButton_, true);
 
     const int restMinutes = willRestMinutes_->value();
     willProgressLabel_->setText(QStringLiteral(
@@ -4825,7 +5505,7 @@ void AssistantPopup::endWillScheduledRest()
 
     willScheduledRestActive_ = false;
     willPaused_ = false;
-    willPauseButton_->setText(QStringLiteral("Pause"));
+    setPauseButtonVisual(willPauseButton_, false);
     willWorkWindowRemainingMs_ = static_cast<qint64>(willWorkMinutes_->value()) * 60 * 1000;
     if (willAutoRestCheckBox_->isChecked())
         willWorkWindowTimer_.start(static_cast<int>(willWorkWindowRemainingMs_));
@@ -4926,7 +5606,7 @@ void AssistantPopup::startWillStoryRun()
     willWorkWindowTimer_.stop();
     willScheduledRestTimer_.stop();
     willWorkWindowRemainingMs_ = static_cast<qint64>(willWorkMinutes_->value()) * 60 * 1000;
-    willPauseButton_->setText(QStringLiteral("Pause"));
+    setPauseButtonVisual(willPauseButton_, false);
     willRequestInFlight_ = false;
     willRunning_ = true;
     willOutputView_->clear();
@@ -5140,7 +5820,7 @@ void AssistantPopup::finishWillStoryRun(const QString &message, bool successful)
     willPaused_ = false;
     pendingWillCorrection_ = false;
     pendingWillCorrectionBatch_ = WillStoryBatch{};
-    willPauseButton_->setText(QStringLiteral("Pause"));
+    setPauseButtonVisual(willPauseButton_, false);
     willPauseButton_->setEnabled(false);
     willRequestInFlight_ = false;
     willStartButton_->setEnabled(modelReady_);
@@ -5174,12 +5854,12 @@ void AssistantPopup::togglePauseAutomations()
             scannerWorkWindowRemainingMs_ = static_cast<qint64>(scannerWorkMinutes_->value()) * 60 * 1000;
             if (scannerAutoRestCheckBox_->isChecked())
                 scannerWorkWindowTimer_.start(static_cast<int>(scannerWorkWindowRemainingMs_));
-            scanPauseButton_->setText(QStringLiteral("Pause"));
+            setPauseButtonVisual(scanPauseButton_, false);
             scannerProgressLabel_->setText(QStringLiteral("Rest ended manually · resuming from the next section."));
             QTimer::singleShot(0, this, &AssistantPopup::processNextKjvSection);
         } else {
             scannerPaused_ = !scannerPaused_;
-            scanPauseButton_->setText(scannerPaused_ ? QStringLiteral("Resume") : QStringLiteral("Pause"));
+            setPauseButtonVisual(scanPauseButton_, scannerPaused_);
             if (scannerPaused_) {
                 scannerDelayTimer_.stop();
                 if (scannerWorkWindowTimer_.isActive()) {
@@ -5203,7 +5883,7 @@ void AssistantPopup::togglePauseAutomations()
             willWorkWindowRemainingMs_ = static_cast<qint64>(willWorkMinutes_->value()) * 60 * 1000;
             if (willAutoRestCheckBox_->isChecked())
                 willWorkWindowTimer_.start(static_cast<int>(willWorkWindowRemainingMs_));
-            willPauseButton_->setText(QStringLiteral("Pause"));
+            setPauseButtonVisual(willPauseButton_, false);
             willProgressLabel_->setText(QStringLiteral("Rest ended manually · resuming from the next story."));
             if (pendingWillCorrection_) {
                 const WillStoryBatch batch = pendingWillCorrectionBatch_;
@@ -5215,7 +5895,7 @@ void AssistantPopup::togglePauseAutomations()
             }
         } else {
             willPaused_ = !willPaused_;
-            willPauseButton_->setText(willPaused_ ? QStringLiteral("Resume") : QStringLiteral("Pause"));
+            setPauseButtonVisual(willPauseButton_, willPaused_);
             if (willPaused_) {
                 willNextBatchTimer_.stop();
                 if (willWorkWindowTimer_.isActive()) {
@@ -5506,22 +6186,23 @@ void AssistantPopup::appendMessage(const QString &speaker, const QString &text, 
         "<div style='color:%1;font-size:8pt;font-weight:700;letter-spacing:1px;margin-bottom:4px;'><b>%2</b></div>"
         "<div style='background:%3;border:1px solid #35495d;border-radius:11px;padding:10px 12px;color:#e7eef8;line-height:1.45;'>%4</div>"
         "%5</div>").arg(nameColor, speaker.toHtmlEscaped(), bubbleColor, htmlText(text), readAloudControl);
-    QScrollBar *scrollBar = chatView_->verticalScrollBar();
-    const int previousScrollValue = scrollBar->value();
-    const bool wasFollowingOutput = previousScrollValue >= scrollBar->maximum() - 3;
-
     QTextCursor cursor(chatView_->document());
     cursor.movePosition(QTextCursor::End);
     cursor.insertHtml(html);
     cursor.insertBlock();
 
+    // Always follow the newly inserted message, regardless of the previous
+    // scroll position. Two one-shot passes let QTextDocument finish layout first.
     QPointer<QTextBrowser> transcript = chatView_;
-    QTimer::singleShot(0, chatView_, [transcript, previousScrollValue, wasFollowingOutput] {
+    QTimer::singleShot(0, chatView_, [transcript] {
         if (!transcript)
             return;
-        QScrollBar *bar = transcript->verticalScrollBar();
-        bar->setValue(wasFollowingOutput ? bar->maximum()
-                                         : qMin(previousScrollValue, bar->maximum()));
+        transcript->verticalScrollBar()->setValue(transcript->verticalScrollBar()->maximum());
+        QTimer::singleShot(70, transcript, [transcript] {
+            if (transcript)
+                transcript->verticalScrollBar()->setValue(
+                    transcript->verticalScrollBar()->maximum());
+        });
     });
     ++transcriptRevision_;
     emit transcriptUpdated(transcriptRevision_);
@@ -5596,10 +6277,9 @@ void AssistantPopup::setBusy(bool busy)
     if (willRestMinutes_)
         willRestMinutes_->setEnabled(!busy && !pluginRunning && willAutoRestCheckBox_->isChecked());
     pluginSelector_->setEnabled(!busy && !pluginRunning);
-    if (busy && modelReady_ && !pluginRunning)
-        sendButton_->setText(QStringLiteral("Working…"));
-    else
-        sendButton_->setText(QStringLiteral("Send  ↑"));
+    sendButton_->setToolTip(busy && modelReady_ && !pluginRunning
+        ? QStringLiteral("Gemma is working on your message")
+        : QStringLiteral("Send message to Gemma"));
     updateActivityIndicator();
 }
 
@@ -5672,8 +6352,9 @@ void AssistantPopup::showChatPage()
     if (chatButton_) chatButton_->setObjectName(QStringLiteral("navActive"));
     if (pluginsButton_) pluginsButton_->setObjectName(QStringLiteral("nav"));
     if (toolsSectionButton_) toolsSectionButton_->setObjectName(QStringLiteral("nav"));
+    if (profileButton_) profileButton_->setObjectName(QStringLiteral("nav"));
     if (aboutButton_) aboutButton_->setObjectName(QStringLiteral("nav"));
-    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, aboutButton_}) {
+    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, profileButton_, aboutButton_}) {
         if (button) {
             button->style()->unpolish(button);
             button->style()->polish(button);
@@ -5681,6 +6362,58 @@ void AssistantPopup::showChatPage()
     }
     if (modelReady_ && promptEdit_)
         promptEdit_->setFocus();
+}
+
+void AssistantPopup::toggleProfilePage()
+{
+    if (!pageStack_ || !profilePage_)
+        return;
+    if (pageStack_->currentWidget() == profilePage_) {
+        showChatPage();
+        return;
+    }
+
+    pageStack_->setCurrentWidget(profilePage_);
+    if (chatButton_) chatButton_->setObjectName(QStringLiteral("nav"));
+    if (pluginsButton_) pluginsButton_->setObjectName(QStringLiteral("nav"));
+    if (toolsSectionButton_) toolsSectionButton_->setObjectName(QStringLiteral("nav"));
+    if (profileButton_) profileButton_->setObjectName(QStringLiteral("navActive"));
+    if (aboutButton_) aboutButton_->setObjectName(QStringLiteral("nav"));
+    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, profileButton_, aboutButton_}) {
+        if (button) {
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        }
+    }
+}
+
+void AssistantPopup::saveUserProfile()
+{
+    if (!profileNameEdit_ || !profileBirthdayEdit_ || !profileBirthdayEnabledCheckBox_ || !profileAboutEdit_ || !profileSystemNotesEdit_)
+        return;
+
+    QSettings settings;
+    settings.setValue(QStringLiteral("userProfile/name"), profileNameEdit_->text().trimmed());
+    if (profileBirthdayEnabledCheckBox_ && profileBirthdayEnabledCheckBox_->isChecked())
+        settings.setValue(QStringLiteral("userProfile/birthday"), profileBirthdayEdit_->date().toString(Qt::ISODate));
+    else
+        settings.remove(QStringLiteral("userProfile/birthday"));
+    settings.setValue(QStringLiteral("userProfile/about"), profileAboutEdit_->toPlainText().trimmed().left(1200));
+    settings.setValue(QStringLiteral("userProfile/systemNotes"), profileSystemNotesEdit_->toPlainText().trimmed().left(1200));
+    settings.sync();
+
+    if (settings.status() != QSettings::NoError) {
+        if (profileStatusLabel_)
+            profileStatusLabel_->setText(QStringLiteral("Could not save profile settings. Check LAMER-AI's settings permissions."));
+        QMessageBox::warning(this, QStringLiteral("Profile not saved"),
+            QStringLiteral("LAMER-AI could not save your profile to its local settings."));
+        return;
+    }
+
+    if (profileStatusLabel_)
+        profileStatusLabel_->setText(QStringLiteral("Saved locally · Gemma will receive these details in new chats."));
+    updateContextCounter();
+    contextCountTimer_.start();
 }
 
 void AssistantPopup::toggleAboutPage()
@@ -5694,8 +6427,9 @@ void AssistantPopup::toggleAboutPage()
     if (chatButton_) chatButton_->setObjectName(QStringLiteral("nav"));
     if (pluginsButton_) pluginsButton_->setObjectName(QStringLiteral("nav"));
     if (toolsSectionButton_) toolsSectionButton_->setObjectName(QStringLiteral("nav"));
+    if (profileButton_) profileButton_->setObjectName(QStringLiteral("nav"));
     if (aboutButton_) aboutButton_->setObjectName(QStringLiteral("navActive"));
-    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, aboutButton_}) {
+    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, profileButton_, aboutButton_}) {
         if (button) {
             button->style()->unpolish(button);
             button->style()->polish(button);
@@ -5714,8 +6448,9 @@ void AssistantPopup::togglePluginsPage()
     if (chatButton_) chatButton_->setObjectName(QStringLiteral("nav"));
     if (pluginsButton_) pluginsButton_->setObjectName(QStringLiteral("navActive"));
     if (toolsSectionButton_) toolsSectionButton_->setObjectName(QStringLiteral("nav"));
+    if (profileButton_) profileButton_->setObjectName(QStringLiteral("nav"));
     if (aboutButton_) aboutButton_->setObjectName(QStringLiteral("nav"));
-    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, aboutButton_}) {
+    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, profileButton_, aboutButton_}) {
         if (button) {
             button->style()->unpolish(button);
             button->style()->polish(button);
@@ -5736,8 +6471,9 @@ void AssistantPopup::toggleToolsPage()
     if (chatButton_) chatButton_->setObjectName(QStringLiteral("nav"));
     if (pluginsButton_) pluginsButton_->setObjectName(QStringLiteral("nav"));
     if (toolsSectionButton_) toolsSectionButton_->setObjectName(QStringLiteral("navActive"));
+    if (profileButton_) profileButton_->setObjectName(QStringLiteral("nav"));
     if (aboutButton_) aboutButton_->setObjectName(QStringLiteral("nav"));
-    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, aboutButton_}) {
+    for (QPushButton *button : {chatButton_, pluginsButton_, toolsSectionButton_, profileButton_, aboutButton_}) {
         if (button) {
             button->style()->unpolish(button);
             button->style()->polish(button);
@@ -5808,7 +6544,7 @@ void AssistantPopup::handleServerFinished(int exitCode, QProcess::ExitStatus exi
         setStatus(QStringLiteral("Model unloaded · memory released"), QStringLiteral("idle"));
     }
     loadButton_->setEnabled(true);
-    loadButton_->setText(QStringLiteral("Load model"));
+    setLoadButtonVisual(loadButton_, QStringLiteral("Load model"));
     forceUnloadButton_->setEnabled(false);
     forceUnloadInProgress_ = false;
     requestWatchdogExpired_ = false;

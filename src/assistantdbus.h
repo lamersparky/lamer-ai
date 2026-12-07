@@ -30,6 +30,7 @@ public slots:
     bool SetToolEnabled(const QString &toolId, bool enabled);
     bool SetWidgetVisible(bool visible);
     void ShowWindow();
+    void ToggleWindow();
 
 signals:
     void ContextCountReady(int requestId, int tokenCount, int contextSize, bool exact);

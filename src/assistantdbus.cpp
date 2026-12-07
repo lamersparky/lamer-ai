@@ -107,6 +107,16 @@ void AssistantDBusAdaptor::ShowWindow()
         assistant->showWindow();
 }
 
+void AssistantDBusAdaptor::ToggleWindow()
+{
+    if (auto *assistant = qobject_cast<AssistantPopup *>(parent())) {
+        if (assistant->isVisible() && !assistant->isMinimized())
+            assistant->hide();
+        else
+            assistant->showWindow();
+    }
+}
+
 bool AssistantDBusAdaptor::SetToolEnabled(const QString &toolId, bool enabled)
 {
     auto *assistant = qobject_cast<AssistantPopup *>(parent());

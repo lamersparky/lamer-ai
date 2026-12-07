@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
 #include <QVariantMap>
@@ -42,6 +43,12 @@ public:
     qint64 maximumSaveBytes() const;
     void setMaximumSaveBytes(qint64 bytes);
 
+    QString terminalWorkspace() const;
+    QString terminalWorkingDirectory(const QString &requestedPath, QString *error) const;
+    QString terminalShellExecutable() const;
+    bool terminalShellArguments(const QString &command, const QString &workingDirectory,
+                                QStringList *arguments, QString *error) const;
+
     QString sourceRoot() const;
     void setSourceRoot(const QString &path);
     QString sourceExtensions() const;
@@ -55,6 +62,7 @@ public:
     qint64 maximumSourceTotalBytes() const;
     void setMaximumSourceTotalBytes(qint64 bytes);
 
+    QJsonArray toolDefinitions() const;
     QString systemPrompt() const;
     AIToolResult execute(const QJsonObject &request, bool approveWrite = false,
                          const AIToolResult *approvalPreview = nullptr) const;
@@ -65,6 +73,7 @@ private:
     AIToolResult searchSourceCode(const QJsonObject &arguments) const;
     AIToolResult saveTextToFile(const QJsonObject &arguments, bool approveWrite,
                                 const AIToolResult *approvalPreview) const;
+    AIToolResult previewTerminalCommand(const QJsonObject &arguments) const;
 
     QString resolveSourcePath(const QString &requestedPath, QString *error) const;
     bool pathIsInside(const QString &root, const QString &candidate) const;

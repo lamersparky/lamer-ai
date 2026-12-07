@@ -30,8 +30,11 @@ checks = {
     "manual playback validates the existing Piper executable and ONNX voice":
         "piperExecutable_ = findPiperExecutable();" in source
         and "piperVoicePath_ = findPiperVoiceModel();" in source,
-    "automatic speech remains controlled by the checkbox":
-        "speakAssistantReply(answer);" in source and "if (!manualRequest && !speechEnabled_)" in source,
+    "automatic speech is disabled while manual read-aloud remains available":
+        "// Replies are silent by default; playback remains available through the per-reply control." in source
+        and "speakAssistantReply(answer);" not in source
+        and "speakAssistantReply(reply.value(), true)" in source
+        and "if (!manualRequest && !speechEnabled_)" in source,
     "manual request parameter defaults to automatic mode":
         "void speakAssistantReply(const QString &answer, bool manualRequest = false);" in header,
     "read-aloud reply lookup is cleared with the transcript":

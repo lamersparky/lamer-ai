@@ -39,6 +39,7 @@ class QWidgetAction;
 class QCloseEvent;
 class QFileSystemModel;
 class QCompleter;
+class QDateEdit;
 
 class AssistantPopup final : public QMainWindow
 {
@@ -145,6 +146,8 @@ private:
     void toggleAboutPage();
     void togglePluginsPage();
     void toggleToolsPage();
+    void toggleProfilePage();
+    void saveUserProfile();
     void handleWillWorkWindowElapsed();
     void beginWillScheduledRest();
     void endWillScheduledRest();
@@ -209,6 +212,7 @@ private:
     QPushButton *aboutButton_ = nullptr;
     QPushButton *pluginsButton_ = nullptr;
     QPushButton *toolsSectionButton_ = nullptr;
+    QPushButton *profileButton_ = nullptr;
     QPushButton *attachFileButton_ = nullptr;
     QPushButton *removeAttachmentButton_ = nullptr;
     QPushButton *scanStartButton_ = nullptr;
@@ -220,6 +224,7 @@ private:
     QWidget *chatPage_ = nullptr;
     QWidget *pluginPage_ = nullptr;
     QWidget *toolsPage_ = nullptr;
+    QWidget *profilePage_ = nullptr;
     QWidget *aboutPage_ = nullptr;
     QWidget *resumeInputsPanel_ = nullptr;
     QLineEdit *resumeNameEdit_ = nullptr;
@@ -252,6 +257,14 @@ private:
     QPlainTextEdit *resumeOutputView_ = nullptr;
     bool resumeGenerationInProgress_ = false;
     QTextBrowser *aboutView_ = nullptr;
+    QLineEdit *profileNameEdit_ = nullptr;
+    QDateEdit *profileBirthdayEdit_ = nullptr;
+    QCheckBox *profileBirthdayEnabledCheckBox_ = nullptr;
+    QPlainTextEdit *profileAboutEdit_ = nullptr;
+    QPlainTextEdit *profileSystemNotesEdit_ = nullptr;
+    QLabel *profileDetectedSystemLabel_ = nullptr;
+    QLabel *profileStatusLabel_ = nullptr;
+    QPushButton *saveUserProfileButton_ = nullptr;
     QTextBrowser *chatView_ = nullptr;
     QPlainTextEdit *promptEdit_ = nullptr;
     QPlainTextEdit *scannerInstructionsEdit_ = nullptr;
@@ -354,6 +367,7 @@ private:
     bool hasInitialPosition_ = false;
     int toolRoundTripCount_ = 0;
     AIToolsManager aiTools_;
+    QProcess terminalProcess_;
 
     KjvScannerPlugin kjvScanner_;
     QFile scannerOutputFile_;
