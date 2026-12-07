@@ -1,8 +1,13 @@
-# Lamer AI 0.11
+# Lamer AI 0.12
 
 A local-first AI studio for **KDE Plasma 6**, with a native panel widget, a compact desktop workspace, dedicated local AI tools, and focused text-processing workflows. Lamer AI uses your own `llama-server` and local GGUF files. It does not bundle models or send prompts to a hosted AI service.
 
 Project site: <https://lamersparky.github.io/let-there-be-source/>
+
+## What changed in 0.12
+
+- **Reliable widget scrolling.** Transcript replacement waits for the rich-text content height to settle before restoring the reader's position or following the newest message. Height recalculations restart the short settle timer, so longer replies and layout changes are handled without repeated manual scrolling.
+- **Desktop-to-widget transcript reconciliation.** D-Bus transcript notifications still deliver changes immediately. While the widget is open, a quiet one-second snapshot check also reconciles the shared transcript revision, so messages sent from the desktop studio are not left out of the widget if a notification is missed.
 
 ## What changed in 0.11
 
@@ -29,16 +34,19 @@ Project site: <https://lamersparky.github.io/let-there-be-source/>
 - **KJV document splitter.** Split UTF-8 text into numbered parts without dividing words. Optional subfolder grouping is supported, and existing output files are not overwritten.
 - **System status.** The desktop studio reports CPU temperature and memory telemetry when Linux exposes the relevant sensors. Both interfaces expose model and plugin status.
 - **Reusable prompt modules.** Select reusable prompts only inside Plugins, alongside the KJV Scanner and Will Storyteller instructions. Chat stays focused on conversation.
-- **Native AI tools.** Enable Save Text to File, List Source Files, Read Source File, and Search Source Code from the chat `+ Tools` menu in either the desktop application or widget. The desktop sidebar has a separate Tools section immediately before About, where you configure the default output filename, path completion, parent-folder creation, overwrite confirmations, content preview, size limits, source project root, extension filters, excluded folders, recursive scanning, and read limits. Tool selection is shared between desktop and widget.
+- **Native AI tools.** Enable Save Text to File, List Source Files, Read Source File, Search Source Code, and Run Terminal Command from the chat `+ Tools` menu in either the desktop application or widget. The desktop sidebar has a separate Tools section immediately before About, where you configure the optional default output filename, shared Project directory, path completion, parent-folder creation, overwrite confirmations, content preview, size limits, extension filters, excluded folders, recursive scanning, and read limits. The terminal starts in `~/AI/LamerAI-Terminal/workspace`, but can work in any directory the current desktop user can access. Every shell command is shown in full and requires approval with a continuous three-second press-and-hold followed by release; quick clicks do nothing. Tool selection is shared between desktop and widget.
 
 
 ## AI Tools
 
 Lamer AI includes a small, local tool registry that teaches the model how to request bounded actions. Tools are off by default and can be selected from the `+` menu in the desktop chat or Plasma widget. Both interfaces change the same D-Bus-backed selection. Configuration lives in the desktop Tools section.
 
-- **Save Text to File** accepts a destination path and complete UTF-8 text. If the model does not specify a path, the configured default filename is used. Relative paths are resolved from the user's home directory. The destination must include a filename; empty output, oversized output, symbolic-link targets, invalid parents, and failed writes are rejected. Missing parent directories are created only when that option is enabled. Existing files trigger an explicit confirmation when overwrite protection is enabled. Content preview is enabled by default. The writer uses `QSaveFile` with direct-write fallback disabled and reopens the saved file to verify the bytes.
-- **List Source Files**, **Read Source File**, and **Search Source Code** operate only inside the configured source project directory. Paths that escape the root or resolve through symlinks outside it are rejected. The reader filters extensions, skips configured excluded directories, avoids symlinks, rejects binary data, and enforces per-file, total-scan, line-range, result-count, and output-size limits.
-- **Tool calls use a structured `<lamer_tool_call>` JSON envelope.** Lamer AI parses the request and runs a registered tool; the model does not receive shell access and cannot directly execute commands. A chat turn is limited to four tool operations. The tool result is returned to the model so it can finish the original request.
+- **Save Text to File** accepts a destination path and complete UTF-8 text. If the model does not specify a path, the configured default filename is used. Relative paths (including a filename such as `notes.txt`) resolve beneath the configured Project directory shared with the source-reader tools. Relative paths that escape the project root or pass through a parent symlink pointing outside it are rejected. Explicit absolute destinations remain available and are shown in the approval preview. The default filename may be left blank when each save request supplies its own path. Empty output, oversized output, symbolic-link targets, invalid parents, and failed writes are rejected. Missing parent directories are created only when that option is enabled. Existing files trigger an explicit confirmation when overwrite protection is enabled. Content preview is enabled by default. The writer uses `QSaveFile` with direct-write fallback disabled and reopens the saved file to verify the bytes.
+- **List Source Files**, **Read Source File**, and **Search Source Code** operate only inside the configured Project directory. Paths that escape the root or resolve through symlinks outside it are rejected. The reader filters extensions, skips configured excluded directories, avoids symlinks, rejects binary data, and enforces per-file, total-scan, line-range, result-count, and output-size limits. Search queries are limited to 500 characters.
+- **Run Terminal Command** accepts normal Bash commands and multi-line scripts without a command allowlist. Before execution, the user sees the exact command and working directory and must hold the Run button continuously for at least three seconds, then release it. A quick click or interrupted hold does not approve the command. Commands run directly as the current desktop user, with that account's normal filesystem permissions and access to the host environment. This is intentionally not a sandbox: approved commands can read, create, modify, or delete anything the user account can access, so inspect the complete preview before approving. The persistent terminal workspace is only the default starting directory; absolute paths and `~/` paths may access other locations. Standard input is closed, so use pipes and here-documents instead of commands that wait for keyboard input. Commands run with a ten-minute timeout and captured output is capped. Terminal output is displayed live in the approval window; Gemma should not repeat the transcript in chat, but may explain results when useful or requested.
+- **Tool calls use structured llama.cpp function calling.** Lamer AI advertises only enabled tools in the chat-completions `tools` array, receives structured `message.tool_calls`, validates each request through its local dispatcher, and returns the result to Gemma. The server is launched with `--jinja` to enable llama.cpp function calling. After execution, conversation history uses the standard assistant `tool_calls` message followed by a matching `role: tool` result with the same `tool_call_id`, allowing Gemma to continue the task or request another operation. A legacy `<lamer_tool_call>` text envelope remains accepted for compatibility. A chat turn is limited to four tool operations.
+
+To use tools, enable them from the Chat `+ Tools` menu. Tools are off by default, and only enabled functions are advertised to the model. The selected GGUF chat template must support function calling; `--jinja` enables llama.cpp's template processing but cannot add tool-calling capability to an incompatible model template. If Gemma replies with a description of a tool instead of invoking one, check that the relevant tool is enabled and inspect the llama-server log for template or request errors. File saves and terminal commands require the application's preview and approval step. The terminal requires Bash, which is normally present on Linux systems. Its default starting directory is `~/AI/LamerAI-Terminal/workspace`; commands run as the current desktop user and are not sandboxed.
 
 The model's generated output is still model output: review the preview and destination before approving a file save, and inspect source-reading results before relying on them.
 
@@ -93,7 +101,7 @@ Piper is optional. Chat works normally when voice output is disabled. Lamer AI n
 ## Install
 
 1. Extract the source ZIP to a directory in your home folder.
-2. Open a terminal in the extracted `lamer-ai-0.11` directory.
+2. Open a terminal in the extracted `lamer-ai-0.12` directory.
 3. Run:
 
 ```bash
@@ -116,7 +124,7 @@ The installer:
 A standalone Plasma package is also generated at:
 
 ```text
-build/LamerAI-0.11.plasmoid
+build/LamerAI-0.12.plasmoid
 ```
 
 ## Context counter behavior
@@ -131,12 +139,12 @@ The selected context size is the `--ctx-size` allocation passed to `llama-server
 
 - **Ctrl+Shift+Space:** summon the desktop chat and focus the prompt. When KF6 GlobalAccel is installed, the shortcut is registered system-wide; otherwise it is an application shortcut.
 - **Widget activation:** expanding the Plasma widget focuses its prompt field automatically.
-- **Transcript scrolling:** new messages arrive through a D-Bus event. The view follows new output only if it was already at the bottom. Manually scrolling upward disables auto-follow until the reader returns to the bottom.
+- **Transcript scrolling:** messages from either the user or Gemma arrive through the same D-Bus transcript update. The view follows new output when it was already at the bottom; manually scrolling upward preserves the reading position until the reader returns to the bottom.
 
 ## Project layout
 
 ```text
-lamer-ai-0.11/
+lamer-ai-0.12/
 ├── CMakeLists.txt
 ├── LICENSE
 ├── README.md
