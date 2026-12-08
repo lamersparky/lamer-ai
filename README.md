@@ -1,3 +1,4 @@
+<img width="1920" height="1080" alt="Screenshot_20261207_185805" src="https://github.com/user-attachments/assets/1196c1a2-318f-4c80-91ed-235fe21b0e0b" />
 # Lamer AI 0.12
 
 A local-first AI studio for **KDE Plasma 6**, with a native panel widget, a compact desktop workspace, dedicated local AI tools, and focused text-processing workflows. Lamer AI uses your own `llama-server` and local GGUF files. It does not bundle models or send prompts to a hosted AI service.
