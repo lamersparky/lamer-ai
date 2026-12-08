@@ -20,21 +20,27 @@ validate_widget_scroll_and_cursor() {
   local qml_file="$1"
   [[ -s "$qml_file" ]] || return 1
 
-  # Status snapshots must not rewrite the transcript. Actual transcript changes
-  # are applied through a dedicated signal while preserving the reader's offset.
-  grep -Fq 'property bool followOutput: true' "$qml_file" &&
-  grep -Fq 'property bool restoringTranscriptPosition: false' "$qml_file" &&
-  grep -Fq 'property real savedContentY: 0' "$qml_file" &&
-  grep -Fq 'savedContentY = contentY' "$qml_file" &&
-  grep -Fq 'transcriptFlick.replaceTranscript(bridge.transcriptHtml)' "$qml_file" &&
-  grep -Fq 'transcriptHtmlChanged' "$ROOT/src/plasmoid/lamerbridge.h" &&
-  grep -Fq 'TranscriptUpdated' "$ROOT/src/assistantdbus.cpp" &&
-  grep -Fq 'handleTranscriptUpdated' "$ROOT/src/plasmoid/lamerbridge.cpp" &&
-  grep -Fq 'NOTIFY transcriptHtmlChanged' "$ROOT/src/plasmoid/lamerbridge.h" &&
-  # Explicitly keep the vertical scrollbar on the right side of the transcript.
+  # The current transcript uses a Flickable with explicit manual vertical
+  # scrolling, a one-shot layout-settle timer, and a scrollbar anchored right.
+  # New transcript content and widget reopening both schedule a bottom follow.
+  grep -Fq 'id: transcriptFlick' "$qml_file" &&
+  grep -Fq 'flickableDirection: Flickable.VerticalFlick' "$qml_file" &&
+  grep -Fq 'boundsBehavior: Flickable.StopAtBounds' "$qml_file" &&
+  grep -Fq 'function scheduleFollowOutput()' "$qml_file" &&
+  grep -Fq 'function replaceTranscript(html)' "$qml_file" &&
+  grep -Fq 'transcriptArea.text = html' "$qml_file" &&
+  grep -Fq 'transcriptPositionTimer.restart()' "$qml_file" &&
+  grep -Fq 'repeat: false' "$qml_file" &&
+  grep -Fq 'transcriptFlick.contentY = Math.max(' "$qml_file" &&
+  grep -Fq 'transcriptFlick.contentHeight - transcriptFlick.height' "$qml_file" &&
   grep -Fq 'anchors.left: transcriptFlick.right' "$qml_file" &&
-  # The panel icon must retain the ordinary arrow cursor.
+  grep -Fq 'anchors.rightMargin: 46' "$qml_file" &&
+  grep -Fq 'id: scrollTranscriptToTopButton' "$qml_file" &&
+  grep -Fq 'id: scrollTranscriptToBottomButton' "$qml_file" &&
+  grep -Fq 'icon-up-arrow.png' "$qml_file" &&
+  grep -Fq 'icon-down-arrow.png' "$qml_file" &&
   grep -Fq 'cursorShape: Qt.ArrowCursor' "$qml_file" &&
+  grep -Fq 'transcriptFlick.scheduleFollowOutput()' "$qml_file" &&
   ! grep -Fq 'cursorShape: Qt.PointingHandCursor' "$qml_file"
 }
 
@@ -74,9 +80,12 @@ cmake --build "$BUILD_DIR" --parallel "$(getconf _NPROCESSORS_ONLN 2>/dev/null |
 # Refresh staged QML even when reusing an existing build directory.
 install -D -m 0644 "$ROOT/src/plasmoid/main.qml" "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"
 if ! grep -Fq 'A little space to think bigger' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'text: "LAMER-AI"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'source: Qt.resolvedUrl("../images/ui-sprites/logo.png")' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'width: 270' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'height: 54' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Fq '../images/lamer-observatory.jpg' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   [[ ! -s "$PLASMOID_PACKAGE_DIR/contents/images/lamer-observatory.jpg" ]]; then
+   [[ ! -s "$PLASMOID_PACKAGE_DIR/contents/images/lamer-observatory.jpg" ]] || \
+   [[ ! -s "$PLASMOID_PACKAGE_DIR/contents/images/ui-sprites/logo.png" ]]; then
   printf 'The Plasma widget is missing its LAMER-AI branded Observatory titlebar.\n' >&2
   exit 34
 fi
@@ -99,16 +108,19 @@ if grep -Fq 'Plasmoid.activationTogglesExpanded' "$PLASMOID_PACKAGE_DIR/contents
   printf 'Staged applet contains an unsupported Plasma property: activationTogglesExpanded.\n' >&2
   exit 16
 fi
-if ! grep -Fq 'text: "CLEAR CHAT"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+if ! grep -Fq 'text: "CLEAR"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Fq 'bridge.clearConversation()' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
-   ! grep -Fq 'ClearConversation' "$ROOT/src/assistantdbus.cpp"; then
-  printf 'Staged applet is missing the Clear Chat control or its shared D-Bus action.\n' >&2
+   ! grep -Fq 'ClearConversation' "$ROOT/src/assistantdbus.cpp" || \
+   ! grep -Fq 'text: "STUDIO"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'bridge.toggleDesktopApp()' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
+  printf 'Staged applet is missing the compact Clear or Studio control and its shared D-Bus action.\n' >&2
   exit 17
 fi
-# The widget uses a LOAD/UNLOAD ternary, so validate the UNLOAD branch rather
-# than looking for a standalone text literal. Verify the complete safe path:
+# The widget uses an icon-only eject control with an accessible Unload name.
+# Verify the artwork and complete safe path rather than obsolete visible text:
 # QML control -> bridge invokable -> D-Bus client -> adaptor -> guarded backend.
-if ! grep -Fq '"UNLOAD"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+if ! grep -Fq '"../images/icon-eject.svg"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+   ! grep -Fq 'Accessible.name: bridge.modelReady ? "Unload model" : "Load model"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Fq 'bridge.unloadModel()' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    ! grep -Fq 'Q_INVOKABLE void unloadModel();' "$ROOT/src/plasmoid/lamerbridge.h" || \
    ! grep -Fq 'QStringLiteral("UnloadModel")' "$ROOT/src/plasmoid/lamerbridge.cpp" || \
@@ -133,6 +145,11 @@ fi
 if ! validate_widget_scroll_and_cursor "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
   printf 'Staged applet is missing the Flickable manual-scroll, right-side scrollbar, or arrow-cursor behavior.\n' >&2
   exit 20
+fi
+if [[ ! -s "$PLASMOID_PACKAGE_DIR/contents/images/ui-sprites/icon-power.png" || \
+      ! -s "$PLASMOID_PACKAGE_DIR/contents/images/ui-sprites/icon-up-arrow.png" ]]; then
+  printf 'Staged applet is missing its compact power or matching up-arrow artwork.\n' >&2
+  exit 35
 fi
 if grep -Fq 'ABOUT / LICENSE' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
    grep -Fq 'aboutVisible' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
@@ -176,6 +193,14 @@ if ! grep -Fq 'src/plugins/aitoolsmanager.cpp' "$ROOT/CMakeLists.txt" || \
   printf 'The native AI tool registry, guarded file writer, or desktop/widget tool selection is incomplete.\n' >&2
   exit 32
 fi
+if ! grep -Fq 'terminalShellExecutable' "$ROOT/src/plugins/aitoolsmanager.cpp" || \
+   ! grep -Fq 'terminalProcess_.start(aiTools_.terminalShellExecutable(), shellArguments)' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'terminalProcess_.setWorkingDirectory(result.path)' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'approvalHoldElapsed.elapsed() >= 3000' "$ROOT/src/assistantpopup.cpp" || \
+   grep -Eq 'terminalSandbox|Bubblewrap|bwrap|--unshare' "$ROOT/src/plugins/aitoolsmanager.cpp" "$ROOT/src/assistantpopup.cpp"; then
+  printf 'The approval-gated current-user Bash terminal runner is incomplete or still contains sandbox launch code.\n' >&2
+  exit 37
+fi
 if ! grep -Fq 'src/plugins/resumebuilderplugin.cpp' "$ROOT/CMakeLists.txt" || \
    ! grep -Fq 'Resume Builder' "$ROOT/src/assistantpopup.cpp" || \
    ! grep -Fq 'NEVER invent employers' "$ROOT/src/plugins/resumebuilderplugin.cpp" || \
@@ -190,13 +215,12 @@ if ! grep -Fq 'persistServerIdentity' "$ROOT/src/assistantpopup.cpp" || \
   printf 'Crash-surviving llama-server detection and health-check recovery are incomplete.\n' >&2
   exit 35
 fi
-if ! grep -Fq 'setSpeechEnabled' "$ROOT/src/assistantpopup.cpp" || \
-   ! grep -Fq 'cleanedSpeechText' "$ROOT/src/assistantpopup.cpp" || \
-   ! grep -Fq 'SetSpeechEnabled' "$ROOT/src/assistantdbus.cpp" || \
-   ! grep -Fq 'text: "VOICE"' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml" || \
+if ! grep -Fq 'cleanedSpeechText' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'voiceOptionsButton_' "$ROOT/src/assistantpopup.cpp" || \
+   ! grep -Fq 'choosePiperVoiceModel' "$ROOT/src/assistantpopup.cpp" || \
    ! grep -Fq 'LISTEN</a>' "$ROOT/src/assistantpopup.cpp" || \
    ! grep -Fq 'Qt.PointingHandCursor' "$PLASMOID_PACKAGE_DIR/contents/ui/main.qml"; then
-  printf 'Piper voice output controls, per-reply Listen affordance, or speech cleanup are missing.\n' >&2
+  printf 'Piper manual voice playback controls or speech cleanup are missing.\n' >&2
   exit 30
 fi
 if ! grep -Fq 'toolsPage_ = new QWidget(pageStack_)' "$ROOT/src/assistantpopup.cpp" || \
@@ -205,10 +229,10 @@ if ! grep -Fq 'toolsPage_ = new QWidget(pageStack_)' "$ROOT/src/assistantpopup.c
   printf 'The native AI Tools section is missing from the desktop workspace.\n' >&2
   exit 36
 fi
-if ! grep -Fq 'Lamer AI 0.11' "$ROOT/README.md" || \
+if ! grep -Fq 'Lamer AI 0.12' "$ROOT/README.md" || \
    ! grep -Fq 'MIT License' "$ROOT/LICENSE" || \
    ! grep -Fq 'Version %1' "$ROOT/src/assistantpopup.cpp"; then
-  printf 'The 0.11 documentation or desktop About/license information is missing.\n' >&2
+  printf 'The 0.12 documentation or desktop About/license information is missing.\n' >&2
   exit 31
 fi
 
@@ -306,10 +330,12 @@ if ! grep -Fq 'contextSelector' "$PLASMOID_DIR/contents/ui/main.qml" || \
    ! grep -Fq 'bridge.requestContextCount' "$PLASMOID_DIR/contents/ui/main.qml" || \
    ! grep -Fq 'TranscriptUpdated' "$ROOT/src/assistantdbus.cpp" || \
    grep -Fq 'ABOUT / LICENSE' "$PLASMOID_DIR/contents/ui/main.qml"; then
-  printf 'The installed widget is missing the 0.11 context controls or has a duplicate About panel.\n' >&2
+  printf 'The installed widget is missing the 0.12 context controls or has a duplicate About panel.\n' >&2
   exit 25
 fi
-if [[ ! -s "$PLASMOID_DIR/contents/images/lamer-team.jpg" || ! -s "$PLASMOID_DIR/contents/images/lamer-observatory.jpg" || ! -s "$PLASMOID_DIR/contents/images/brain-circuit-red.svg" ]]; then
+if [[ ! -s "$PLASMOID_DIR/contents/images/lamer-team.jpg" || ! -s "$PLASMOID_DIR/contents/images/lamer-observatory.jpg" || ! -s "$PLASMOID_DIR/contents/images/brain-circuit-red.svg" || \
+      ! -s "$PLASMOID_DIR/contents/images/ui-sprites/icon-power.png" || \
+      ! -s "$PLASMOID_DIR/contents/images/ui-sprites/icon-up-arrow.png" ]]; then
   printf 'The installed widget is missing its bundled artwork.\n' >&2
   exit 32
 fi
@@ -348,13 +374,13 @@ if command -v kbuildsycoca6 >/dev/null 2>&1; then
 fi
 
 # Make a standalone Plasma package archive for the Add Widgets / Install from File UI.
-PLASMOID_ARCHIVE="$BUILD_DIR/LamerAI-0.11.plasmoid"
+PLASMOID_ARCHIVE="$BUILD_DIR/LamerAI-0.12.plasmoid"
 (
   cd "$PLASMOID_PACKAGE_DIR"
   cmake -E tar cf "$PLASMOID_ARCHIVE" --format=zip .
 )
 
-printf '\nLamer AI 0.11 installed.\n'
+printf '\nLamer AI 0.12 installed.\n'
 printf 'Desktop application: %s\n' "$APP_BIN"
 printf 'Plasma applet ID: %s\n' "$PLASMOID_ID"
 printf 'Plasma applet directory: %s\n' "$PLASMOID_DIR"

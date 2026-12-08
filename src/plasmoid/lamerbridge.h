@@ -77,6 +77,7 @@ public:
     Q_INVOKABLE void pauseResumePlugin();
     Q_INVOKABLE void cancelPlugin();
     Q_INVOKABLE void showDesktopApp();
+    Q_INVOKABLE void toggleDesktopApp();
     Q_INVOKABLE void setWidgetVisible(bool visible);
 
 signals:

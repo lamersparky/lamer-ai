@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(lamer-ai VERSION 0.11 LANGUAGES CXX)
+project(lamer-ai VERSION 0.12 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,12 +84,31 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.lamersparky.LamerAI.service"
 # pure-QML Plasma applet. Keep its plugin next to the generated qmldir.
 set(PLASMOID_PACKAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/plasmoid/package")
 set(PLASMOID_QML_MODULE_DIR "${PLASMOID_PACKAGE_DIR}/contents/ui/org/lamersparky/lamerbridge")
-file(MAKE_DIRECTORY "${PLASMOID_PACKAGE_DIR}/contents/ui" "${PLASMOID_PACKAGE_DIR}/contents/images")
+file(MAKE_DIRECTORY
+    "${PLASMOID_PACKAGE_DIR}/contents/ui"
+    "${PLASMOID_PACKAGE_DIR}/contents/images"
+    "${PLASMOID_PACKAGE_DIR}/contents/images/ui-sprites"
+)
 configure_file(src/plasmoid/metadata.json "${PLASMOID_PACKAGE_DIR}/metadata.json" COPYONLY)
 configure_file(src/plasmoid/main.qml "${PLASMOID_PACKAGE_DIR}/contents/ui/main.qml" COPYONLY)
 configure_file(resources/lamer-team.jpg "${PLASMOID_PACKAGE_DIR}/contents/images/lamer-team.jpg" COPYONLY)
 configure_file(resources/lamer-observatory.jpg "${PLASMOID_PACKAGE_DIR}/contents/images/lamer-observatory.jpg" COPYONLY)
 configure_file(resources/brain-circuit-red.svg "${PLASMOID_PACKAGE_DIR}/contents/images/brain-circuit-red.svg" COPYONLY)
+configure_file(resources/icon-eject.svg "${PLASMOID_PACKAGE_DIR}/contents/images/icon-eject.svg" COPYONLY)
+set(LAMER_AI_UI_SPRITES
+    brand-logo.png logo.png studio.png icon-down-arrow.png icon-up-arrow.png icon-power.png icon-folder.png
+    button-save.png button-clear.png button-send.png button-cancel.png
+    button-apply.png button-ok.png button-close.png button-pause.png button-resume.png
+    button-stop.png button-back.png button-next.png button-up.png button-down.png
+    button-minimize.png button-maximize.png
+)
+foreach(sprite IN LISTS LAMER_AI_UI_SPRITES)
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/ui-sprites/${sprite}"
+        "${PLASMOID_PACKAGE_DIR}/contents/images/ui-sprites/${sprite}"
+        COPYONLY
+    )
+endforeach()
 
 qt_add_qml_module(lamerbridge
     URI org.lamersparky.lamerbridge

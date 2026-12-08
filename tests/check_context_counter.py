@@ -21,7 +21,7 @@ checks = {
     "system prompt included": "lamerChatSystemPrompt()" in popup_cpp,
     "draft is included": "QString countDraft = draft.trimmed()" in popup_cpp,
     "attachment wrapper matches sent prompt": "BEGIN ATTACHED FILE: %1" in popup_cpp and "END ATTACHED FILE" in popup_cpp,
-    "history trimming is mirrored": "retainedConversation.remove(0)" in popup_cpp and "kMaximumRetainedConversationChars" in popup_cpp,
+    "history trimming is mirrored": "retainedConversation.erase(retainedConversation.begin()" in popup_cpp and "kMaximumRetainedConversationChars" in popup_cpp and "tool_calls" in popup_cpp,
     "desktop has its own request channel": 'QStringLiteral("desktop")' in popup_cpp,
     "widget has its own request channel": 'popup.contextRequestSequence, "widget"' in qml,
     "per-client request tracking": "QHash<QString, QPointer<QNetworkReply>> activeTokenCountReplies_" in popup_h,

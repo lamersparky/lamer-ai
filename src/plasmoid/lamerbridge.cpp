@@ -487,3 +487,8 @@ void LamerBridge::showDesktopApp()
 {
     callVoidMethod(QStringLiteral("ShowWindow"));
 }
+
+void LamerBridge::toggleDesktopApp()
+{
+    callVoidMethod(QStringLiteral("ToggleWindow"));
+}

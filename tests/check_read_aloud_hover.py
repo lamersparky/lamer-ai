@@ -7,7 +7,7 @@ source = (ROOT / "src/assistantpopup.cpp").read_text(encoding="utf-8")
 qml = (ROOT / "src/plasmoid/main.qml").read_text(encoding="utf-8")
 checks = {
     "chat transcript uses the Read Aloud-aware browser":
-        "chatView_ = new ReadAloudTextBrowser(chatPage_);" in source,
+        "chatView_ = new ReadAloudTextBrowser(transcriptPanel);" in source,
     "hovering a speaker link changes the cursor to a pointing hand":
         "setCursor(readAloudLink ? Qt::PointingHandCursor : Qt::IBeamCursor);" in source,
     "hovering a speaker link displays an explicit click-to-play tooltip":
